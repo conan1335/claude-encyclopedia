@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+// Seals the bear data into the plugin.
+//
+//   node scripts/seal-forest.mjs
+//
+// Reads the readable source in config/ (bears.json, duos.json, gacha.json), checks it, and
+// writes hooks/forest.gen.ts: the same data, scrambled, which the plugin unscrambles when it
+// loads. config/ is kept out of git, so the bears (and the rare ones above all) are not
+// readable in the repository. This is a scramble, not real secrecy: the key is in the code.
+// Run it after every change to config/, then restart Claude Code to see the change.
+
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const read = name => JSON.parse(readFileSync(join(root, 'config', name), 'utf8'))
+
+const bears = read('bears.json')
+const duos = read('duos.json')
+const gacha = read('gacha.json')
+
+// ---- Checks -------------------------------------------------------------------
+
+const problems = []
+const MOODS = ['idle', 'working', 'happy', 'oops']
+const ACTS = ['search', 'read', 'edit', 'shell', 'web', 'memory', 'plan', 'service', 'ask']
+const isText = v => typeof v === 'string' && v.length > 0
+const isTextList = v => Array.isArray(v) && v.length > 0 && v.every(isText)
+const ids = new Set()
+const aliases = new Map()
+
+bears.forEach((b, i) => {
+  const at = `bears.json #${i} (${b.id ?? '?'})`
+  if (!/^[a-z][a-z0-9-]*$/.test(b.id ?? '')) problems.push(`${at}: id must be lowercase letters, digits or -`)
+  if (ids.has(b.id)) problems.push(`${at}: the id "${b.id}" is used twice`)
+  ids.add(b.id)
+  for (const key of ['name', 'kana', 'face', 'color']) if (!isText(b[key])) problems.push(`${at}: "${key}" is missing`)
+  if (!/^#[0-9a-f]{6}$/i.test(b.color ?? '')) problems.push(`${at}: "color" must look like #a1b2c3`)
+  if (b.tier !== undefined && b.tier !== 1 && b.tier !== 2) problems.push(`${at}: "tier" is 1 (SR royal) or 2 (SSR royal), or left out`)
+  for (const mood of MOODS) if (!isTextList(b.lines?.[mood])) problems.push(`${at}: "lines.${mood}" needs at least one line`)
+  if (!isTextList(b.spin)) problems.push(`${at}: "spin" needs at least one spinner word`)
+  if (!isTextList(b.done)) problems.push(`${at}: "done" needs at least one done word`)
+  for (const act of Object.keys(b.verbs ?? {})) if (!ACTS.includes(act)) problems.push(`${at}: "verbs.${act}" is not one of ${ACTS.join(', ')}`)
+  if (b.favor !== undefined) {
+    const ok = Number.isInteger(b.favor.from) && Number.isInteger(b.favor.to) && b.favor.from >= 0 && b.favor.from < 24 && b.favor.to >= 0 && b.favor.to <= 24
+    if (!ok) problems.push(`${at}: "favor" is { "from": 0-23, "to": 0-24 } in hours`)
+  }
+  for (const word of [b.id, ...(b.aliases ?? [])]) {
+    if (!/^[a-z0-9_-]+$/.test(word)) problems.push(`${at}: the alias "${word}" must be lowercase, with no spaces`)
+    const other = aliases.get(word)
+    if (other !== undefined && other !== b.id) problems.push(`${at}: the alias "${word}" is already ${other}'s`)
+    aliases.set(word, b.id)
+  }
+})
+if (bears.filter(b => b.tier === undefined).length === 0) problems.push('bears.json: at least one regular bear (no "tier") is needed')
+
+duos.forEach((d, i) => {
+  const at = `duos.json #${i} (${d.a ?? '?'} + ${d.b ?? '?'})`
+  for (const side of ['a', 'b']) if (!ids.has(d[side])) problems.push(`${at}: there is no bear "${d[side]}"`)
+  if (!isText(d.title)) problems.push(`${at}: "title" is missing`)
+  for (const side of ['a', 'b']) if (!isText(d.lines?.[d[side]])) problems.push(`${at}: "lines.${d[side]}" is missing`)
+})
+
+for (const key of ['sr', 'ssr', 'royalShare']) {
+  if (typeof gacha[key] !== 'number' || gacha[key] < 0 || gacha[key] > 1) problems.push(`gacha.json: "${key}" must be a number from 0 to 1`)
+}
+if (gacha.sr + gacha.ssr > 1) problems.push('gacha.json: "sr" + "ssr" is more than 1')
+
+if (problems.length > 0) {
+  console.error(`✘ ${problems.length} problem(s) in config/, nothing was sealed:\n  ${problems.join('\n  ')}`)
+  process.exit(1)
+}
+
+// ---- Seal -----------------------------------------------------------------------
+// The same scramble as openForest in hooks/register.tsx: the JSON with every character
+// past ASCII written as \uXXXX, each byte XORed with a xorshift32 stream, then base64.
+
+const FOREST_KEY = 'くまの森 · the bears hide in the trees 🌲'
+const seedOf = text => {
+  let h = 2166136261
+  for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 16777619) >>> 0
+  return h || 1
+}
+const json = JSON.stringify({ bears, duos, gacha }).replace(/[\u007f-￿]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+const bytes = Buffer.alloc(json.length)
+let x = seedOf(FOREST_KEY)
+for (let i = 0; i < json.length; i += 1) {
+  x ^= x << 13; x >>>= 0
+  x ^= x >>> 17
+  x ^= x << 5; x >>>= 0
+  bytes[i] = json.charCodeAt(i) ^ (x & 255)
+}
+const blob = bytes.toString('base64')
+const lines = blob.match(/.{1,100}/g) ?? []
+const out = [
+  '// Generated by scripts/seal-forest.mjs from config/*.json: do not edit by hand.',
+  '// The bears of the forest, scrambled so they are not read by accident. Run the script again',
+  '// after changing config/.',
+  'export const FOREST =',
+  ...lines.map((l, i) => `  '${l}'${i < lines.length - 1 ? ' +' : ''}`),
+  '',
+].join('\n')
+writeFileSync(join(root, 'hooks', 'forest.gen.ts'), out)
+
+const regular = bears.filter(b => b.tier === undefined).length
+console.log(`✔ Sealed ${bears.length} bears (${regular} regular, ${bears.length - regular} royal) and ${duos.length} duos into hooks/forest.gen.ts`)

@@ -1,0 +1,16 @@
+{
+  "name": "claude-encyclopedia",
+  "owner": {
+    "name": "conan1335"
+  },
+  "metadata": {
+    "description": "Plugins for Claude Code: themes and companions for the terminal, and later the desktop app"
+  },
+  "plugins": [
+    {
+      "name": "kuma-no-mori",
+      "source": "./terminal/kuma-no-mori",
+      "description": "くまの森 Bear Forest: a cute Japanese bear companion plugin for Claude Code in the terminal"
+    }
+  ]
+}

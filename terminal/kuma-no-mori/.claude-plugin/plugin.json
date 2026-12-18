@@ -1,0 +1,10 @@
+{
+  "name": "kuma-no-mori",
+  "version": "0.2.0",
+  "description": "くまの森 Bear Forest: a cute Japanese bear theme with collectable bear companions, duos, a honey-jar status line and Japanese spinner words",
+  "author": {
+    "name": "conan1335"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
