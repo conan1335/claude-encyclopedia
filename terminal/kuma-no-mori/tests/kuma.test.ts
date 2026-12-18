@@ -47,7 +47,7 @@ test('a session starts with a bear and the commands answer', async ($, on) => {
   const collection = await run('collection')
   expect(collection.text ?? '').toMatch(/SR [12]\/35 · SSR [01]\/35/)
   // The session start may roll a royal bear (a rare pull), so allow 0 or 1 met.
-  expect(collection.text ?? '').toMatch(/Royal bears \(rare pulls only\): [01]\/11/)
+  expect(collection.text ?? '').toMatch(/Royal bears \(rare pulls only\): [01]\/12/)
   const mine = await run('')
   expect(mine.text ?? '').toContain('🐻 My bears')
   expect(mine.text ?? '').toContain('文学くま')
