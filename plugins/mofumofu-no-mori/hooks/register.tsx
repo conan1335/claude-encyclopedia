@@ -1659,9 +1659,9 @@ const refreshMeter = async ($: EngineInterface): Promise<void> => {
 const switchAnimal = async ($: EngineInterface, animal: Animal): Promise<void> => {
   await setAnimal($, animal.id)
   applyAnimal(animal)
-  await registerCommands($)
-  await syncShared($)
   await update($, look, n => n + 1)
+  await registerCommands($).catch(() => undefined)
+  await syncShared($)
 }
 
 // The Forest pane: the welcome sign, your friends and the animals, where there is no welcome
@@ -2467,6 +2467,7 @@ export const register: Register = on => {
 
   // Welcome logo: the Bear Forest sign with the greeting and the season.
   on('ui.render', { component: 'Welcome' }, async ($, e) => {
+    await read($, look)
     const { Box, Text } = $.ui.resolve(e)
     const bear = pick(BEARS, await read($, companion))
     const r = await read($, rarity)
@@ -2558,6 +2559,7 @@ export const register: Register = on => {
     if (e.props.isManaged) {
       return next(e)
     }
+    await read($, look)
     const bear = pick(BEARS, await read($, companion))
     const r = await read($, rarity)
     const f = await read($, friend)
@@ -2629,6 +2631,8 @@ export const register: Register = on => {
     if (e.props.hasSurvey) {
       return next(e)
     }
+    // Redraw when the animal changes, even if the friend stays the same.
+    await read($, look)
     const { Box, Button, Text } = $.ui.resolve(e)
     const index = await read($, companion)
     const now = await read($, mood)

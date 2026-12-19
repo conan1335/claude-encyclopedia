@@ -172,3 +172,18 @@ test('naming and pinning a friend earn their badges', async ($, on) => {
   expect(list).toMatch(/📌 推し · My Favourite {2}✓/)
   expect(list).toContain('/30')
 })
+
+test('pressing an animal in the Forest pane redraws the picture above the prompt, with the same friend', async ($, on) => {
+  const { run } = await start($, on, { met: ['miko', 'poet'], hearts: { miko: 5, poet: 3 } })
+  await run('poet')
+  const above = await $.ui.mount({ ...ABOVE, surface: 'desktop' } as never)
+  const before = (await above.find({ type: 'Svg' })) as { props?: { alt?: string } } | undefined
+  expect(before?.props?.alt).toContain('文学くま')
+
+  const pane = await $.ui.mount({ ...FOREST, surface: 'desktop' } as never)
+  await pane.press({ key: 'animal-rabbit' })
+  const after = (await above.find({ type: 'Svg' })) as { props?: { alt?: string; source?: string } } | undefined
+  expect(after?.props?.alt).toContain('文学うさぎ')
+  await pane.unmount()
+  await above.unmount()
+})
