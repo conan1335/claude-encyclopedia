@@ -296,6 +296,17 @@ const HATS: Record<string, string> = {
   'cap-back':
     `<path d="M46 66 C44 26 156 26 154 66 Z" ${fill('#e5534b', 5)}/><path d="M40 62 C24 60 14 66 18 72 C30 74 42 70 46 66 Z" ${fill('#c0392b', 4)}/>`,
   'hair-swoop': `<path d="M40 80 C30 40 70 22 110 26 C150 28 170 50 160 74 C150 54 120 46 98 58 C86 50 62 54 40 80 Z" ${fill('#3b2a24', 5)}/>`,
+  // A wizard's tall pointed hat, bent at the tip, with a wide brim and stars.
+  'wizard-hat':
+    `<path d="M58 60 L94 6 C100 -2 112 -2 120 8 C114 6 108 8 106 14 L142 60 Z" ${fill('#3b4bb0', 5)}/>` +
+    `<path d="M30 66 C60 50 140 50 170 66 C140 76 60 76 30 66 Z" ${fill('#2e3a8c', 5)}/>` +
+    `<path d="M62 56 C86 48 114 48 138 56" ${stroke(GOLD, 5)}/>` +
+    `<path d="M96 26 L99 33 L106 34 L101 39 L102 46 L96 42 L90 46 L91 39 L86 34 L93 33 Z" fill="${GOLD}" stroke="${INK}" stroke-width="2"/>` +
+    `<circle cx="116" cy="44" r="3" fill="#fff3a8"/><circle cx="80" cy="46" r="2.5" fill="#fff3a8"/>`,
+  // A barista's flat cap, coffee brown, with a little bean badge.
+  'barista-cap':
+    `<path d="M48 64 C44 30 156 30 152 64 Z" ${fill('#6b4a33', 5)}/><path d="M44 64 C80 74 120 74 156 64 C120 68 80 68 44 64 Z" ${fill('#4a3222', 4)}/>` +
+    `<ellipse cx="100" cy="46" rx="8" ry="11" ${fill('#c58b54', 3)}/><path d="M100 36 C96 44 104 48 100 56" ${stroke(INK, 2)}/>`,
 }
 
 // ---- Outfits and what they wear ----------------------------------------------------------
@@ -320,6 +331,14 @@ const OUTFITS: Record<string, { color: string; collar: string }> = {
   blazer: { color: '#2f4870', collar: `<path d="M84 160 L100 188 L116 160 Z" fill="#ffffff" stroke="${INK}" stroke-width="3"/>` },
   'idol-dress': { color: '#ff9cc8', collar: `<path d="M70 168 C80 176 90 170 100 176 C110 170 120 176 130 168" ${stroke('#ffffff', 5)}/>` },
   'jacket-red': { color: '#c0392b', collar: `<path d="M84 160 L100 186 L116 160" ${stroke('#ffffff', 4)}/>` },
+  // A tester's green polo with a checkmark badge.
+  'qa-polo': { color: '#5fae6a', collar: `<path d="M86 160 L100 176 L114 160" ${stroke('#ffffff', 5)}/><circle cx="124" cy="184" r="9" ${fill('#ffffff', 3)}/><path d="M119 184 L123 189 L130 179" ${stroke('#3f8a3a', 3)}/>` },
+  // A café apron, deep green over a white shirt.
+  'apron-cafe': { color: '#2f6b4f', collar: `<path d="M84 160 L100 178 L116 160" fill="#ffffff" stroke="${INK}" stroke-width="3"/><path d="M78 168 L78 200 M122 168 L122 200" ${stroke('#f4efe6', 4)}/>` },
+  // A wizard's starry robe with a gold clasp.
+  'robe-star': { color: '#3b4bb0', collar: `<path d="M80 160 L100 184 L120 160" ${stroke(GOLD, 5)}/><circle cx="100" cy="186" r="5" ${fill(GOLD, 2)}/><circle cx="72" cy="188" r="2.5" fill="#fff3a8"/><circle cx="132" cy="182" r="2.5" fill="#fff3a8"/>` },
+  // An old, much-mended brown haori: patches sewn on, never replaced.
+  patched: { color: '#8a6a4a', collar: `<path d="M80 160 L100 186 L120 160" ${stroke('#5e4632', 5)}/><rect x="62" y="178" width="16" height="14" fill="#c9a978" stroke="${INK}" stroke-width="2" transform="rotate(-8 70 185)"/><path d="M64 180 L76 190 M76 180 L64 190" ${stroke('#5e4632', 1.5)}/><rect x="124" y="184" width="14" height="12" fill="#6c7a89" stroke="${INK}" stroke-width="2" transform="rotate(10 131 190)"/>` },
 }
 
 const FACE_WEAR = new Set(['glasses', 'sunglasses', 'monocle', 'mustache', 'thermometer', 'ninja-mask', 'headset', 'vein', 'blush', 'bandage', 'brows-white'])
@@ -379,6 +398,20 @@ const HOLD: Record<string, (x: number, y: number) => string> = {
   candle: (x, y) => `<rect x="${x - 6}" y="${y - 30}" width="14" height="30" ${fill('#f4efe6', 3)}/><path d="M${x + 1} ${y - 32} C${x - 6} ${y - 42} ${x + 2} ${y - 52} ${x + 1} ${y - 56} C${x + 10} ${y - 46} ${x + 8} ${y - 38} ${x + 1} ${y - 32} Z" fill="#ffb347" stroke="${INK}" stroke-width="2"/>`,
   heart: (x, y) => `<path d="M${x} ${y - 4} C${x - 26} ${y - 22} ${x - 14} ${y - 46} ${x} ${y - 32} C${x + 14} ${y - 46} ${x + 26} ${y - 22} ${x} ${y - 4} Z" ${fill('#ff7fb3', 4)}/>`,
   flag: (x, y) => `<path d="M${x} ${y + 6} L${x + 4} ${y - 60}" ${stroke('#7d5732', 4)}/><path d="M${x + 4} ${y - 60} L${x + 44} ${y - 52} L${x + 4} ${y - 40} Z" ${fill('#e5534b', 3)}/>`,
+  // A bug net with a little ladybug caught in it.
+  'bug-net': (x, y) => `<path d="M${x} ${y + 4} L${x + 16} ${y - 40}" ${stroke('#a77a4a', 5)}/><ellipse cx="${x + 24}" cy="${y - 56}" rx="18" ry="15" fill="#ffffff" fill-opacity="0.55" stroke="${INK}" stroke-width="4"/>` +
+    `<path d="M${x + 10} ${y - 60} L${x + 38} ${y - 52} M${x + 14} ${y - 48} L${x + 34} ${y - 66}" ${stroke('#c9d0d8', 2)}/><circle cx="${x + 26}" cy="${y - 56}" r="6" ${fill('#e5534b', 2)}/><path d="M${x + 26} ${y - 62} L${x + 26} ${y - 50}" ${stroke(INK, 2)}/>`,
+  // A latte cup with heart art and steam.
+  'coffee-cup': (x, y) => `<path d="M${x - 16} ${y - 30} L${x + 16} ${y - 30} L${x + 12} ${y} L${x - 12} ${y} Z" ${fill('#ffffff', 4)}/><path d="M${x + 15} ${y - 24} C${x + 26} ${y - 24} ${x + 26} ${y - 8} ${x + 13} ${y - 8}" ${stroke(INK, 4)}/>` +
+    `<ellipse cx="${x}" cy="${y - 30}" rx="16" ry="5" ${fill('#c58b54', 3)}/><path d="M${x} ${y - 28} C${x - 6} ${y - 32} ${x - 4} ${y - 36} ${x} ${y - 32} C${x + 4} ${y - 36} ${x + 6} ${y - 32} ${x} ${y - 28} Z" fill="#ffffff"/>` +
+    `<path d="M${x - 6} ${y - 40} C${x - 10} ${y - 48} ${x - 2} ${y - 52} ${x - 6} ${y - 60} M${x + 6} ${y - 40} C${x + 2} ${y - 48} ${x + 10} ${y - 52} ${x + 6} ${y - 60}" ${stroke('#c9d0d8', 3)}/>`,
+  // A wizard's wooden staff with a glowing orb.
+  staff: (x, y) => `<path d="M${x - 2} ${y + 24} L${x + 12} ${y - 58}" ${stroke('#7d5732', 8)}/><path d="M${x + 12} ${y - 58} C${x + 2} ${y - 66} ${x + 6} ${y - 80} ${x + 16} ${y - 78}" ${stroke('#7d5732', 6)}/>` +
+    `<circle cx="${x + 16}" cy="${y - 70}" r="11" fill="#9fe7ff" stroke="${INK}" stroke-width="4"/><circle cx="${x + 12}" cy="${y - 74}" r="3" fill="#ffffff"/>`,
+  // A soroban (abacus): a wooden frame, a bar, and beads counted very carefully.
+  soroban: (x, y) => `<rect x="${x - 28}" y="${y - 34}" width="56" height="34" rx="3" ${fill('#7d5732', 4)}/><rect x="${x - 23}" y="${y - 29}" width="46" height="24" fill="#f4e7cf"/>` +
+    `<path d="M${x - 23} ${y - 21} L${x + 23} ${y - 21}" ${stroke('#5e4632', 3)}/>` +
+    [-16, -6, 4, 14].map((dx, i) => `<path d="M${x + dx} ${y - 29} L${x + dx} ${y - 5}" ${stroke('#a3865a', 1.5)}/><circle cx="${x + dx}" cy="${y - 25}" r="3.2" fill="#3b2a24"/><circle cx="${x + dx}" cy="${y - (i % 2 === 0 ? 16 : 12)}" r="3.2" fill="#3b2a24"/><circle cx="${x + dx}" cy="${y - (i % 2 === 0 ? 10 : 8)}" r="3.2" fill="#3b2a24"/>`).join(''),
 }
 
 // ---- Effects around them ---------------------------------------------------------------------

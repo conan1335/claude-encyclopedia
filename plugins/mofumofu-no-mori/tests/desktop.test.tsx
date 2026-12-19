@@ -136,3 +136,39 @@ test('the Forest pane calls a rare form you have found, and only those', async (
   expect(await ui.find({ key: 'call-miko' } as never)).toBeDefined()
   await ui.unmount()
 })
+
+test('the tester and the barista answer to their names and aliases', async ($, on) => {
+  const { run } = await start($, on, { met: ['tester', 'barista'], hearts: { tester: 1, barista: 1 } })
+  expect((await run('qa')).text ?? '').toContain('テスターくま')
+  expect((await run('coffee')).text ?? '').toContain('喫茶店くま')
+  expect((await run('tester')).text ?? '').toContain('テスターくま')
+})
+
+test('けちんぼうくま answers to its names', async ($, on) => {
+  const { run } = await start($, on, { met: ['kechinbo'], hearts: { kechinbo: 1 } })
+  expect((await run('kechi')).text ?? '').toContain('けちんぼうくま')
+  expect((await run('miser')).text ?? '').toContain('けちんぼうくま')
+})
+
+test('the Forest pane has a badge shelf: earned badges in colour, locked ones dimmed, and what is next', async ($, on) => {
+  const { run } = await start($, on, { met: ['miko', 'poet'], hearts: { miko: 5, poet: 3 }, badges: ['first_task', 'duo'] })
+  await run('poet')
+  const ui = await $.ui.mount({ ...FOREST, surface: 'desktop' } as never)
+  expect((await ui.find({ type: 'Text', text: /実績 Badges/ }))?.text).toMatch(/Badges 2\/30/)
+  expect(await ui.find({ type: 'Text', text: /^🐾$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^🤝$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^🏃$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^🔒$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /next: 💯 百人力/ }))).toBeDefined()
+  await ui.unmount()
+})
+
+test('naming and pinning a friend earn their badges', async ($, on) => {
+  const { run } = await start($, on, { met: ['miko', 'poet'], hearts: { miko: 5, poet: 3 } })
+  await run('nickname miko Mi-chan')
+  await run('pin miko')
+  const list = (await run('badges')).text ?? ''
+  expect(list).toMatch(/🏷 名付け親 · Name Giver {2}✓/)
+  expect(list).toMatch(/📌 推し · My Favourite {2}✓/)
+  expect(list).toContain('/30')
+})

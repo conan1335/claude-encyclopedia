@@ -56,6 +56,9 @@ export type ForestData = {
     forms: ReadonlyArray<{ rare: number; tag: string; label: string }>
   }>
   more: string | null
+  // The badge shelf: every badge, earned ones in colour and locked ones dimmed, in rows; and
+  // a few locked ones with how to earn them.
+  badges: { title: string; rows: ReadonlyArray<ReadonlyArray<{ id: string; icon: string; isGot: boolean }>>; next: ReadonlyArray<string> }
   footer: string
 }
 export type ForestActions = {
@@ -115,6 +118,20 @@ export const forestPane = (els: Elements, d: ForestData, act: ForestActions) => 
         </Box>
       ))}
       {d.more !== null && <Text dimColor>{d.more}</Text>}
+    </Box>
+
+    <Box flexDirection="column">
+      <Text bold>{d.badges.title}</Text>
+      {d.badges.rows.map((row, i) => (
+        <Box key={`badges-${i}`} flexDirection="row" gap={1}>
+          {row.map(b => (
+            <Text key={`badge-${b.id}`} dimColor={!b.isGot}>{b.isGot ? b.icon : '🔒'}</Text>
+          ))}
+        </Box>
+      ))}
+      {d.badges.next.map((line, i) => (
+        <Text key={`next-${i}`} dimColor>{line}</Text>
+      ))}
     </Box>
 
     <Text dimColor>{d.footer}</Text>

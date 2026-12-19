@@ -1194,7 +1194,28 @@ const BADGES: readonly Badge[] = [
   { id: 'triple', icon: '🌈', jp: '三連大吉', en: 'Triple Blessing', how: 'Draw 大吉 three days in a row' },
   { id: 'kanji_1', icon: '✏', jp: '漢字デビュー', en: 'Kanji Debut', how: 'Answer the kanji quiz right' },
   { id: 'kanji_10', icon: '🎓', jp: '漢字博士', en: 'Kanji Scholar', how: 'Answer the kanji quiz right 10 times' },
+  { id: 'tasks_1000', icon: '🏯', jp: '千人力', en: 'Thousand Tasks', how: 'Finish 1000 tasks in total' },
+  { id: 'streak_30', icon: '📅', jp: '三十日連続', en: '30-Day Streak', how: 'Open Claude Code 30 days in a row' },
+  { id: 'kanji_50', icon: '📜', jp: '漢字名人', en: 'Kanji Master', how: 'Answer the kanji quiz right 50 times' },
+  { id: 'weekend', icon: '🏖', jp: '週末戦士', en: 'Weekend Warrior', how: 'Finish a task on a Saturday or Sunday' },
+  { id: 'forest_friends', icon: '🌳', jp: '森の仲良し', en: 'Forest Friends', how: 'Get five bears to Lv.10' },
+  { id: 'nickname', icon: '🏷', jp: '名付け親', en: 'Name Giver', how: 'Give a bear a nickname' },
+  { id: 'pin', icon: '📌', jp: '推し', en: 'My Favourite', how: 'Pin a bear with /kuma pin' },
+  { id: 'sr_10', icon: '💮', jp: '満開', en: 'Full Bloom', how: 'Find the SR form of 10 different bears' },
+  { id: 'royal', icon: '🏰', jp: '王家の客', en: 'Royal Guest', how: 'Meet a royal bear in a rare pull' },
+  { id: 'thrifty', icon: '🪙', jp: '節約上手', en: 'Thrifty', how: 'Finish a task with けちんぼうくま while the context is under 20%' },
 ]
+
+// The Forest pane's badge shelf: every badge in its own order, ten to a row; then the first
+// three locked ones with how to earn them.
+const BADGES_PER_ROW = 10
+const badgeShelf = (have: readonly string[]) => {
+  const all = BADGES.map(b => ({ id: b.id, icon: b.icon, isGot: have.includes(b.id) }))
+  const rows = Array.from({ length: Math.ceil(all.length / BADGES_PER_ROW) }, (_, i) => all.slice(i * BADGES_PER_ROW, (i + 1) * BADGES_PER_ROW))
+  const got = all.filter(b => b.isGot).length
+  const next = BADGES.filter(b => !have.includes(b.id)).slice(0, 3).map(b => T(`  next: ${b.icon} ${b.jp} · ${b.how}`))
+  return { title: `🏆 実績 Badges ${got}/${BADGES.length}`, rows, next }
+}
 
 const award = async ($: EngineInterface, id: string): Promise<void> => {
   const badge = BADGES.find(b => b.id === id)
@@ -1230,6 +1251,7 @@ const visit = async ($: EngineInterface): Promise<number> => {
     else break
   }
   if (streak >= 7) await award($, 'streak_7')
+  if (streak >= 30) await award($, 'streak_30')
   return streak
 }
 
@@ -1763,6 +1785,7 @@ export const register: Register = on => {
           : RARE.flatMap((form, n) => (n > 0 && found.includes(`${b.id}:${form.tag}`) ? [{ rare: n, tag: form.tag, label: n === 1 ? '🌸 SR' : '👑 SSR' }] : [])),
       })),
       more: got.length > shown.length ? T(`  … and ${got.length - shown.length} more · /kuma bears`) : null,
+      badges: badgeShelf(asList(await $.store.get('badges'))),
       footer: T('/kuma nickname <name> <nickname> · /kuma collection · /kuma badges'),
     }, {
       onAnimal: id => void switchAnimal($, animalOf(id)),
@@ -1855,6 +1878,9 @@ export const register: Register = on => {
       await editStore($, 'found', asList, found => (found.includes(key) ? found : [...found, key]))
       toast($, `✨ ${pick(RARE, rare).tag}! ${kanaOf(bear, rare)} ${faceOf(bear, rare)} appeared! ✨`, { timeoutMs: 8000 })
       await award($, rare === 2 ? 'first_ssr' : 'first_sr')
+      if (isRoyal(bear)) await award($, 'royal')
+      const found = asList(await $.store.get('found'))
+      if (found.filter(k => k.endsWith(':SR') && REGULAR.some(i => k === `${(BEARS[i] as Bear).id}:SR`)).length >= 10) await award($, 'sr_10')
     }
     await meet($, bear)
     await visit($)
@@ -1984,6 +2010,7 @@ export const register: Register = on => {
       const nick = cleanNickname(raw)
       if (nick === '') return say(`That nickname has nothing left after removing special characters. Try letters, numbers or emoji.`)
       await setNickname($, bear.id, nick)
+      await award($, 'nickname')
       await loadLook($)
       await syncShared($)
       return say(`🏷 ${bear.face} ${bear.kana} is now called 「${nick}」~ ${nick.length >= NICK_MAX ? '(cut to 16 characters)' : '♪'}`)
@@ -2261,6 +2288,7 @@ export const register: Register = on => {
       const solved = await addKanji($)
       await award($, 'kanji_1')
       if ((solved ?? 0) >= 10) await award($, 'kanji_10')
+      if ((solved ?? 0) >= 50) await award($, 'kanji_50')
       await syncShared($)
       return say([
         `⭕ 正解! ${q.k} ${q.hint} = ${answer} · ${q.en}`,
@@ -2318,6 +2346,7 @@ export const register: Register = on => {
         return say(`🔒 You have not met ${nameOf(target)} yet. Meet it in a new session first~ ʕ•ᴥ•ʔ`)
       }
       await setPinned($, found)
+      await award($, 'pin')
       await syncShared($)
       const bear = pick(BEARS, found)
       return say(`📌 ${bear.face}  ${nameOf(bear)} will greet you in every new session. (/kuma random to undo)`)
@@ -2420,6 +2449,11 @@ export const register: Register = on => {
       if (hour >= 5 && hour < 7) await award($, 'early_bird')
       if (seconds >= 600) await award($, 'marathon')
       if (holidayAt(new Date()) !== null) await award($, 'holiday')
+      if (total >= 1000) await award($, 'tasks_1000')
+      if ([0, 6].includes(new Date().getDay())) await award($, 'weekend')
+      if (BEARS.filter(b => levelFor(counts[b.id] ?? 0) >= 10).length >= 5) await award($, 'forest_friends')
+      const used = await read($, meter)
+      if (bear.id === 'kechinbo' && used !== null && used < 20) await award($, 'thrifty')
     }
     if (startedAt > 0 && seconds >= NOTIFY_AFTER_S) {
       const line = pick(bear.lines[now], hash(`${seconds}`))
