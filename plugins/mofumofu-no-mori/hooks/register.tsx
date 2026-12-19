@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Friend, Helper, Mood } from '../types'
 import { badgeOf, friendArt, type Look } from './art'
-import { besideCard, FOREST_PANE, forestPane, friendPicture, MAX_FRIENDS_SHOWN, type Meter, type Picture } from './desktop'
+import { besideCard, FOREST_PANE, forestPane, friendPicture, type Meter, type Picture } from './desktop'
 
 // ---- The bears (sealed data) --------------------------------------------------
 // Every bear, its words and the duos live in config/*.json, which is kept out of the
@@ -1767,11 +1767,12 @@ export const register: Register = on => {
     const counts = asCounts(await $.store.get('hearts'))
     const met = asList(await $.store.get('met'))
     const found = asList(await $.store.get('found'))
-    // Your friends: every character you have, the closest first.
-    const got = BEARS.map((b, i) => ({ b, i }))
+    // Your friends: every character you have, the rarest form first (SSR, SR, normal), then the closest.
+    const best = (b: Bear): number =>
+      isRoyal(b) ? (b.tier ?? 0) : found.includes(`${b.id}:SSR`) ? 2 : found.includes(`${b.id}:SR`) ? 1 : 0
+    const got = BEARS.map((b, i) => ({ b, i, top: best(b) }))
       .filter(({ b }) => (isRoyal(b) ? found.some(k => k.startsWith(`${b.id}:`)) : met.includes(b.id) || (counts[b.id] ?? 0) > 0))
-      .sort((x, y) => (counts[y.b.id] ?? 0) - (counts[x.b.id] ?? 0))
-    const shown = got.slice(0, MAX_FRIENDS_SHOWN)
+      .sort((x, y) => y.top - x.top || (counts[y.b.id] ?? 0) - (counts[x.b.id] ?? 0) || x.i - y.i)
     // Pictures where the surface draws them (the desktop app); text faces on the terminal.
     const isDesktop = e.surface === 'desktop'
 
@@ -1793,16 +1794,16 @@ export const register: Register = on => {
       meterHint: 'context (fills up as we talk)',
       animals: ANIMALS.map(a => ({ id: a.id, label: `${a.id === ANIMAL.id ? '▸ ' : ''}${a.icon} ${a.word}` })),
       friendsTitle: T(`${ANIMAL.icon} Your friends ${got.length}/${BEARS.length}`),
-      friends: shown.map(({ b, i }) => ({
-        id: b.id, index: i, face: b.face, name: nameOf(b), color: b.color, hearts: counts[b.id] ?? 0,
+      friends: got.map(({ b, i, top }) => ({
+        id: b.id, index: i, face: faceOf(b, i === index ? r : top), name: nameOf(b), color: b.color, hearts: counts[b.id] ?? 0, rarity: top,
         // A royal has one form, its own tier, so its call button is enough.
         here: i !== index ? null : isRoyal(b) ? 0 : r,
-        picture: isDesktop ? pictureOf(b, 'idle', i === index ? r : 0, 40, false) : null,
+        picture: isDesktop ? pictureOf(b, 'idle', i === index ? r : top, 40, false) : null,
         forms: isRoyal(b)
           ? []
           : RARE.flatMap((form, n) => (n > 0 && found.includes(`${b.id}:${form.tag}`) ? [{ rare: n, tag: form.tag, label: n === 1 ? '🌸 SR' : '👑 SSR' }] : [])),
       })),
-      more: got.length > shown.length ? T(`  … and ${got.length - shown.length} more · /kuma bears`) : null,
+      columns: e.props.bodyColumns,
       badges: badgeShelf(asList(await $.store.get('badges'))),
       footer: T('/kuma nickname <name> <nickname> · /kuma collection · /kuma badges'),
     }, {

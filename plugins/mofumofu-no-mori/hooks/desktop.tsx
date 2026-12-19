@@ -11,7 +11,13 @@ import type { EngineInterface } from 'claude-code'
 // The band above the prompt and the spinner are drawn by register.tsx on every surface.
 
 export const FOREST_PANE = 'forest'
-export const MAX_FRIENDS_SHOWN = 12
+// A friend card's width in columns, border included; the pane fits as many in a row as it can.
+export const CARD_COLUMNS = 28
+const RARITY_LOOK = [
+  { tag: '', color: undefined },
+  { tag: '🌸 SR', color: '#f4a7c0' },
+  { tag: '👑 SSR', color: '#f9c74f' },
+] as const
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -49,13 +55,15 @@ export type ForestData = {
   meterHint: string
   animals: ReadonlyArray<{ id: string; label: string }>
   friendsTitle: string
-  // `here` is the form of this friend that is with you (0 normal, 1 SR, 2 SSR), or null; `forms`
-  // are the rare forms you have found, each with its own call button.
+  // Every friend, as a card, the rarest first. `rarity` is the best form you have (0 normal,
+  // 1 SR, 2 SSR); `here` is the form that is with you, or null; `forms` are the rare forms
+  // you have found, each with its own call button.
   friends: ReadonlyArray<{
-    id: string; index: number; face: string; name: string; color: string; hearts: number; here: number | null; picture: Picture | null
+    id: string; index: number; face: string; name: string; color: string; hearts: number; rarity: number; here: number | null; picture: Picture | null
     forms: ReadonlyArray<{ rare: number; tag: string; label: string }>
   }>
-  more: string | null
+  // The pane's width, to fit the cards in rows.
+  columns: number
   // The badge shelf: every badge, earned ones in colour and locked ones dimmed, in rows; and
   // a few locked ones with how to earn them.
   badges: { title: string; rows: ReadonlyArray<ReadonlyArray<{ id: string; icon: string; isGot: boolean }>>; next: ReadonlyArray<string> }
@@ -69,8 +77,11 @@ export type ForestActions = {
 // The Forest pane.
 export const forestPane = (els: Elements, d: ForestData, act: ForestActions) => {
   const { Box, Button, Text } = els
+  // The body scrolls (the terminal's wheel and keys reach the end); other surfaces scroll the
+  // whole pane themselves.
   return (
-  <Box flexDirection="column" gap={1}>
+  <Box flexDirection="column">
+  <Box overflowY="scroll" flexDirection="column" gap={1} paddingRight={3}>
     {friendPicture(els, d.friend.picture)}
     <Box flexDirection="column">
       <Text bold color={d.sign.color}>{d.sign.line}</Text>
@@ -105,19 +116,11 @@ export const forestPane = (els: Elements, d: ForestData, act: ForestActions) => 
 
     <Box flexDirection="column">
       <Text bold>{d.friendsTitle}</Text>
-      {d.friends.map(f => (
-        <Box key={`friend-${f.id}`} flexDirection="row" gap={1}>
-          <Text color={f.color}>{f.here !== null ? '▸' : ' '}</Text>
-          {f.picture !== null && 'Svg' in els ? friendPicture(els, f.picture) : <Text color={f.color}>{f.face}</Text>}
-          <Text color={f.color}>{f.name}</Text>
-          <Text dimColor>♥ {f.hearts}</Text>
-          {f.here !== 0 && <Button key={`call-${f.id}`} label="call" onPress={() => act.onCall(f.index, 0)} />}
-          {f.forms.filter(m => m.rare !== f.here).map(m => (
-            <Button key={`call-${f.id}-${m.tag}`} label={m.label} onPress={() => act.onCall(f.index, m.rare)} />
-          ))}
+      {cardRows(d.friends, d.columns).map((row, n) => (
+        <Box key={`cards-${n}`} flexDirection="row" gap={1}>
+          {row.map(f => friendCard(els, f, act))}
         </Box>
       ))}
-      {d.more !== null && <Text dimColor>{d.more}</Text>}
     </Box>
 
     <Box flexDirection="column">
@@ -136,5 +139,40 @@ export const forestPane = (els: Elements, d: ForestData, act: ForestActions) => 
 
     <Text dimColor>{d.footer}</Text>
   </Box>
+  </Box>
+  )
+}
+
+type Friend = ForestData['friends'][number]
+
+// The cards in rows of as many as the pane's width holds.
+const cardRows = (friends: ReadonlyArray<Friend>, columns: number): Friend[][] => {
+  const per = Math.max(1, Math.floor((columns - 3 + 1) / (CARD_COLUMNS + 1)))
+  const rows: Friend[][] = []
+  for (let i = 0; i < friends.length; i += per) rows.push(friends.slice(i, i + per))
+  return rows
+}
+
+// One friend's card: its rarity, picture or face, name, hearts and call buttons.
+const friendCard = (els: Elements, f: Friend, act: ForestActions) => {
+  const { Box, Button, Text } = els
+  const look = RARITY_LOOK[f.rarity] ?? RARITY_LOOK[0]
+  return (
+    <Box key={`friend-${f.id}`} flexDirection="column" width={CARD_COLUMNS} borderStyle="round"
+      borderColor={f.here !== null ? f.color : look.color} paddingX={1}>
+      <Box flexDirection="row" gap={1}>
+        {look.tag !== '' && <Text bold color={look.color}>{look.tag}</Text>}
+        {f.here !== null && <Text color={f.color}>▸ with you</Text>}
+      </Box>
+      {f.picture !== null && 'Svg' in els ? friendPicture(els, f.picture) : <Text bold color={f.color}>{f.face}</Text>}
+      <Text color={f.color} wrap="truncate-end">{f.name}</Text>
+      <Text dimColor>♥ {f.hearts}</Text>
+      <Box flexDirection="row" gap={1}>
+        {f.here !== 0 && <Button key={`call-${f.id}`} label="call" onPress={() => act.onCall(f.index, 0)} />}
+        {f.forms.filter(m => m.rare !== f.here).map(m => (
+          <Button key={`call-${f.id}-${m.tag}`} label={m.label} onPress={() => act.onCall(f.index, m.rare)} />
+        ))}
+      </Box>
+    </Box>
   )
 }

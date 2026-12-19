@@ -187,3 +187,26 @@ test('pressing an animal in the Forest pane redraws the picture above the prompt
   await pane.unmount()
   await above.unmount()
 })
+
+test('the Forest pane shows every friend as a card, the rarest first, in a body that scrolls', async ($, on) => {
+  const many = ['miko', 'poet', 'ninja', 'samurai', 'salaryman', 'sun', 'moon', 'ekiin', 'kashu', 'police', 'magician', 'tantei', 'isha', 'sensei', 'chef']
+  const { run } = await start($, on, { met: many, hearts: { miko: 9, poet: 1 }, found: ['poet:SSR', 'chef:SR'] })
+  await run('miko')
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...FOREST, surface } as never)
+    // Every friend, not the first twelve: one ♥ line per card (a rare pull at start may add one).
+    const hearts = await ui.findAll({ type: 'Text', text: /^♥ \d+$/ })
+    expect(hearts.length).toBeGreaterThanOrEqual(many.length)
+    // The SSR card comes before the SR card, and the most-loved normal friend after both.
+    const tags = (await ui.findAll({ type: 'Text', text: /^(👑 SSR|🌸 SR)$/ })).map(t => t.text)
+    expect(tags.indexOf('👑 SSR')).toBeLessThan(tags.indexOf('🌸 SR'))
+    const names = (await ui.findAll({ type: 'Text', text: /くま$/ })).map(t => t.text ?? '')
+    // The last match is the card (the friend with you is also named at the top).
+    const at = (re: RegExp) => names.map(n => re.test(n)).lastIndexOf(true)
+    expect(at(/文学/)).toBeLessThan(at(/巫女/))
+    expect(await ui.find({ key: 'call-poet-SSR' } as never)).toBeDefined()
+    // On the terminal the body is a scroll box, so it scrolls to the end (desktop scrolls the whole pane).
+    if (surface === 'terminal') expect(JSON.stringify(await ui.drawn())).toContain('"overflowY":"scroll"')
+    await ui.unmount()
+  }
+})
