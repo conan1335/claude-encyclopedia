@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="290" viewBox="0 0 820 290" role="img" aria-label="もふもふの森 Fluffy Forest welcome sign in the terminal">
+<rect width="820" height="290" rx="12" fill="#1e1e2e"/>
+<circle cx="22" cy="20" r="6" fill="#f38ba8"/><circle cx="42" cy="20" r="6" fill="#f9e2af"/><circle cx="62" cy="20" r="6" fill="#a6e3a1"/>
+<rect x="14" y="40" width="792" height="232" rx="10" fill="none" stroke="#a6e3a1" stroke-width="1.5"/>
+<g font-family="SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" fill="#cdd6f4" xml:space="preserve" style="white-space:pre">
+<text style="white-space:pre" x="28" y="64"><tspan fill="#a6e3a1">🎄</tspan><tspan fill="#a6e3a1"> </tspan><tspan fill="#ff8fa3" font-weight="700">⛩ʕ˘ᴥ˘ʔ🎐</tspan><tspan fill="#7bc47f" font-weight="700">  もふもふの森  </tspan><tspan fill="#7bc47f">Fluffy Forest 🌲</tspan></text>
+<text style="white-space:pre" x="28" y="88"><tspan font-weight="700">🌤</tspan><tspan font-weight="700"> </tspan><tspan font-weight="700">こんにちは</tspan><tspan font-weight="700">!</tspan><tspan fill="#ff8fa3">  </tspan><tspan fill="#ff8fa3">巫女くま</tspan>  <tspan fill="#f38ba8">♥</tspan><tspan fill="#f38ba8">♥</tspan><tspan fill="#f38ba8">♥</tspan><tspan fill="#f38ba8">♡</tspan><tspan fill="#f38ba8">♡</tspan><tspan fill="#f38ba8"> Lv.</tspan><tspan fill="#f38ba8">3</tspan></text>
+<text style="white-space:pre" x="28" y="112"><tspan fill="#a6e3a1">🎄 ❄ 🎁</tspan><tspan fill="#a6e3a1">  </tspan><tspan fill="#a6e3a1">クリスマス</tspan><tspan fill="#a6e3a1">  ·  🎍 お正月まであと 13 日</tspan></text>
+<text style="white-space:pre" x="28" y="136"><tspan fill="#7f849c">🎋 今日のおみくじ: not drawn yet (/mofu omikuji)</tspan></text>
+<text style="white-space:pre" x="28" y="160"><tspan fill="#7f849c">🇯🇵</tspan><tspan fill="#7f849c"> next: </tspan><tspan fill="#7f849c">🎄</tspan><tspan fill="#7f849c"> </tspan><tspan fill="#7f849c">クリスマス</tspan><tspan fill="#7f849c"> · </tspan><tspan fill="#7f849c">Christmas</tspan><tspan fill="#7f849c"> (in </tspan><tspan fill="#7f849c">6</tspan><tspan fill="#7f849c"> days)</tspan></text>
+<text style="white-space:pre" x="28" y="184"><tspan fill="#f5a9c8">✏ 漢字クイズ: </tspan><tspan font-weight="700">本</tspan><tspan fill="#7f849c"> </tspan><tspan fill="#7f849c">📕</tspan><tspan fill="#7f849c"> · </tspan><tspan fill="#7f849c">/mofu kanji</tspan></text>
+<text style="white-space:pre" x="28" y="208"><tspan fill="#cba6f7">🔤 今日の言葉: </tspan><tspan font-weight="700">切磋琢磨</tspan><tspan fill="#7f849c"> (</tspan><tspan fill="#7f849c">sessa takuma</tspan><tspan fill="#7f849c">) · </tspan><tspan fill="#7f849c">friendly rivals polishing each other</tspan></text>
+<text style="white-space:pre" x="28" y="232"><tspan fill="#7f849c">v</tspan><tspan fill="#7f849c">2.1.345</tspan><tspan fill="#7f849c"> · Opus 5.5</tspan></text>
+<text style="white-space:pre" x="28" y="256"><tspan fill="#7f849c">🏯 </tspan><tspan fill="#7f849c">~/my-project</tspan></text>
+</g></svg>

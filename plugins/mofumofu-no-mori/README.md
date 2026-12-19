@@ -5,13 +5,7 @@ app. A friend keeps you company
 while you code (a bear, dog, cat, bird or rabbit, your choice): it greets you, reacts to what
 Claude is doing, cheers when a task is done, and slowly becomes your friend.
 
-```
-╭──────────────────────────────────────────────╮
-│ 🌸 ⛩ʕ •ᴥ• ʔ🎐  もふもふの森  Fluffy Forest 🌲    │
-│ 🌤 こんにちは!  巫女くま  ♥♥♥♡♡ Lv.3            │
-│ ✏ 漢字クイズ: 🌸 · /kuma kanji                 │
-╰──────────────────────────────────────────────╯
-```
+<img src="docs/welcome.svg" alt="The もふもふの森 Fluffy Forest welcome sign in the terminal: 巫女くま at Lv.3, the season, today's omikuji, kanji quiz and word of the day" width="720">
 
 ## Install
 
