@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Friend, Helper, Mood } from '../types'
+import type { Friend, Helper, Mood, Shelf, ShelfFilter } from '../types'
 import { badgeOf, friendArt, type Look } from './art'
-import { besideCard, FOREST_PANE, forestPane, friendPicture, type Meter, type Picture } from './desktop'
+import { besideCard, FOREST_PANE, forestPane, friendPicture, CARDS_PER_PAGE, type Meter, type Picture } from './desktop'
 
 // ---- The bears (sealed data) --------------------------------------------------
 // Every bear, its words and the duos live in config/*.json, which is kept out of the
@@ -262,6 +262,7 @@ const helpers = atom({ plugin: 'mofumofu-no-mori', key: 'helpers' } as const, []
 const waiting = atom({ plugin: 'mofumofu-no-mori', key: 'waiting' } as const, null as string | null)
 const meter = atom({ plugin: 'mofumofu-no-mori', key: 'meter' } as const, null as number | null)
 const look = atom({ plugin: 'mofumofu-no-mori', key: 'look' } as const, 0)
+const shelf = atom({ plugin: 'mofumofu-no-mori', key: 'shelf' } as const, { filter: 'all', page: 0 } as Shelf)
 
 // ---- Small helpers ----------------------------------------------------------
 
@@ -1640,7 +1641,20 @@ const syncShared = async ($: EngineInterface): Promise<Map<string, string>> => {
 // A friend's picture for the desktop app (art.ts), in the chosen animal and the mood: its own
 // item as the badge, petals or gold for a rare form. Height in CSS pixels; `word` adds the
 // mood's word beside it.
+// Pictures are drawn once and kept: a redraw (a scroll, a heart) then hands the surface the very
+// same strings, so the Forest pane's two dozen cards cost nothing to draw again.
+const PICTURES = new Map<string, Picture>()
+const PICTURES_MAX = 400
 const pictureOf = (bear: Bear, mood: Mood, rare: number, height: number, word: boolean): Picture => {
+  const key = `${ANIMAL.id}|${bear.id}|${mood}|${bear.tier ?? rare}|${height}|${word ? 1 : 0}`
+  const kept = PICTURES.get(key)
+  if (kept !== undefined) return kept
+  const made = drawPicture(bear, mood, rare, height, word)
+  if (PICTURES.size >= PICTURES_MAX) PICTURES.clear()
+  PICTURES.set(key, made)
+  return made
+}
+const drawPicture = (bear: Bear, mood: Mood, rare: number, height: number, word: boolean): Picture => {
   const base = FOREST_DATA.bears.find(b => b.id === bear.id) ?? bear
   const source = friendArt({ animal: ANIMAL.id, mood, badge: badgeOf(base.face), rare: bear.tier ?? rare, seed: bear.id, word, ...(base.look !== undefined ? { look: base.look } : {}) })
   const width = Math.round(height * (word ? 332 : 207) / 207)
@@ -1773,6 +1787,18 @@ export const register: Register = on => {
     const got = BEARS.map((b, i) => ({ b, i, top: best(b) }))
       .filter(({ b }) => (isRoyal(b) ? found.some(k => k.startsWith(`${b.id}:`)) : met.includes(b.id) || (counts[b.id] ?? 0) > 0))
       .sort((x, y) => y.top - x.top || (counts[y.b.id] ?? 0) - (counts[x.b.id] ?? 0) || x.i - y.i)
+    // The shelf: a filter (friends with an SSR or SR form) and one page of cards, so only a
+    // dozen pictures are drawn at a time.
+    const has = (b: Bear, tag: 'SSR' | 'SR') => (isRoyal(b) ? pick(RARE, b.tier ?? 0).tag === tag : found.includes(`${b.id}:${tag}`))
+    const view = await read($, shelf)
+    const inFilter = (filter: ShelfFilter) => (filter === 'all' ? got : got.filter(({ b }) => has(b, filter)))
+    const listed = inFilter(view.filter)
+    const pages = Math.max(1, Math.ceil(listed.length / CARDS_PER_PAGE))
+    const page = Math.min(Math.max(0, view.page), pages - 1)
+    const onPage = listed.slice(page * CARDS_PER_PAGE, (page + 1) * CARDS_PER_PAGE)
+    const FILTERS: { id: ShelfFilter; label: string }[] = [
+      { id: 'all', label: 'All' }, { id: 'SSR', label: '👑 SSR' }, { id: 'SR', label: '🌸 SR' },
+    ]
     // Pictures where the surface draws them (the desktop app); text faces on the terminal.
     const isDesktop = e.surface === 'desktop'
 
@@ -1794,7 +1820,7 @@ export const register: Register = on => {
       meterHint: 'context (fills up as we talk)',
       animals: ANIMALS.map(a => ({ id: a.id, label: `${a.id === ANIMAL.id ? '▸ ' : ''}${a.icon} ${a.word}` })),
       friendsTitle: T(`${ANIMAL.icon} Your friends ${got.length}/${BEARS.length}`),
-      friends: got.map(({ b, i, top }) => ({
+      friends: onPage.map(({ b, i, top }) => ({
         id: b.id, index: i, face: faceOf(b, i === index ? r : top), name: nameOf(b), color: b.color, hearts: counts[b.id] ?? 0, rarity: top,
         // A royal has one form, its own tier, so its call button is enough.
         here: i !== index ? null : isRoyal(b) ? 0 : r,
@@ -1804,11 +1830,18 @@ export const register: Register = on => {
           : RARE.flatMap((form, n) => (n > 0 && found.includes(`${b.id}:${form.tag}`) ? [{ rare: n, tag: form.tag, label: n === 1 ? '🌸 SR' : '👑 SSR' }] : [])),
       })),
       columns: e.props.bodyColumns,
+      shelf: {
+        filters: FILTERS.map(f => ({ id: f.id, label: `${f.label} ${inFilter(f.id).length}`, isOn: f.id === view.filter })),
+        page,
+        pages,
+      },
       badges: badgeShelf(asList(await $.store.get('badges'))),
       footer: T('/kuma nickname <name> <nickname> · /kuma collection · /kuma badges'),
     }, {
       onAnimal: id => void switchAnimal($, animalOf(id)),
       onCall: (i, rare) => void switchTo($, i, rare),
+      onFilter: id => void update($, shelf, () => ({ filter: FILTERS.find(f => f.id === id)?.id ?? 'all', page: 0 })),
+      onPage: by => void update($, shelf, s => ({ ...s, page: Math.min(Math.max(0, page + by), pages - 1) })),
     })
   })
 

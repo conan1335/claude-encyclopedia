@@ -188,15 +188,16 @@ test('pressing an animal in the Forest pane redraws the picture above the prompt
   await above.unmount()
 })
 
-test('the Forest pane shows every friend as a card, the rarest first, in a body that scrolls', async ($, on) => {
+test('the Forest pane shows friends as cards, the rarest first, a page at a time, with filters', async ($, on) => {
   const many = ['miko', 'poet', 'ninja', 'samurai', 'salaryman', 'sun', 'moon', 'ekiin', 'kashu', 'police', 'magician', 'tantei', 'isha', 'sensei', 'chef']
   const { run } = await start($, on, { met: many, hearts: { miko: 9, poet: 1 }, found: ['poet:SSR', 'chef:SR'] })
   await run('miko')
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...FOREST, surface } as never)
-    // Every friend, not the first twelve: one ♥ line per card (a rare pull at start may add one).
-    const hearts = await ui.findAll({ type: 'Text', text: /^♥ \d+$/ })
-    expect(hearts.length).toBeGreaterThanOrEqual(many.length)
+    const cards = async () => (await ui.findAll({ type: 'Text', text: /^♥ \d+$/ })).length
+    // A page holds 12 cards; the rest are on the next page.
+    expect(await cards()).toBe(12)
+    expect(await ui.find({ type: 'Text', text: /^page 1\/2$/ })).toBeDefined()
     // The SSR card comes before the SR card, and the most-loved normal friend after both.
     const tags = (await ui.findAll({ type: 'Text', text: /^(👑 SSR|🌸 SR)$/ })).map(t => t.text)
     expect(tags.indexOf('👑 SSR')).toBeLessThan(tags.indexOf('🌸 SR'))
@@ -205,6 +206,25 @@ test('the Forest pane shows every friend as a card, the rarest first, in a body 
     const at = (re: RegExp) => names.map(n => re.test(n)).lastIndexOf(true)
     expect(at(/文学/)).toBeLessThan(at(/巫女/))
     expect(await ui.find({ key: 'call-poet-SSR' } as never)).toBeDefined()
+
+    await ui.press({ key: 'page-next' })
+    expect(await cards()).toBeGreaterThanOrEqual(many.length - 12)
+    expect(await ui.find({ type: 'Text', text: /^page 2\/2$/ })).toBeDefined()
+    await ui.press({ key: 'page-next' })
+    expect(await ui.find({ type: 'Text', text: /^page 2\/2$/ })).toBeDefined()
+
+    // The SSR chip: only friends with an SSR form, back on page one.
+    await ui.press({ key: 'filter-SSR' })
+    expect(await cards()).toBeGreaterThanOrEqual(1)
+    expect(await ui.find({ key: 'call-poet-SSR' } as never)).toBeDefined()
+    expect(await ui.find({ key: 'call-miko' } as never)).toBeUndefined()
+    expect(await ui.find({ key: 'page-next' } as never)).toBeUndefined()
+    await ui.press({ key: 'filter-SR' })
+    expect(await ui.find({ key: 'call-chef-SR' } as never)).toBeDefined()
+    expect(await ui.find({ key: 'call-poet-SSR' } as never)).toBeUndefined()
+    await ui.press({ key: 'filter-all' })
+    expect(await cards()).toBe(12)
+
     // On the terminal the body is a scroll box, so it scrolls to the end (desktop scrolls the whole pane).
     if (surface === 'terminal') expect(JSON.stringify(await ui.drawn())).toContain('"overflowY":"scroll"')
     await ui.unmount()

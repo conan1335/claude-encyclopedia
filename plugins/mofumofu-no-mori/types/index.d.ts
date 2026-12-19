@@ -1,5 +1,7 @@
 export type Mood = 'idle' | 'working' | 'happy' | 'oops'
 export type Friend = { tasks: number; level: number }
+export type ShelfFilter = 'all' | 'SSR' | 'SR'
+export type Shelf = { filter: ShelfFilter; page: number }
 // A bear helping with a subagent's task: `done` is 0 while it works, then when it finished.
 export type Helper = { agentId: string; bear: number; task: string; doing: string; done: number; ok: boolean }
 
@@ -19,6 +21,9 @@ declare module 'claude-code' {
       // animal or a nickname changes, so the desktop's drawings redraw.
       meter: number | null
       look: number
+      // The Forest pane's friend shelf: which friends (all, or those with an SSR or SR form)
+      // and which page of cards.
+      shelf: Shelf
     }
   }
 }

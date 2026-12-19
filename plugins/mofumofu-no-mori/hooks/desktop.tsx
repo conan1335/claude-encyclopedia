@@ -13,6 +13,8 @@ import type { EngineInterface } from 'claude-code'
 export const FOREST_PANE = 'forest'
 // A friend card's width in columns, border included; the pane fits as many in a row as it can.
 export const CARD_COLUMNS = 28
+// Cards on one page of the shelf: few enough pictures that the pane scrolls smoothly.
+export const CARDS_PER_PAGE = 12
 const RARITY_LOOK = [
   { tag: '', color: undefined },
   { tag: '🌸 SR', color: '#f4a7c0' },
@@ -64,6 +66,8 @@ export type ForestData = {
   }>
   // The pane's width, to fit the cards in rows.
   columns: number
+  // The filter chips and the page of cards shown (`friends` is that page alone).
+  shelf: { filters: ReadonlyArray<{ id: string; label: string; isOn: boolean }>; page: number; pages: number }
   // The badge shelf: every badge, earned ones in colour and locked ones dimmed, in rows; and
   // a few locked ones with how to earn them.
   badges: { title: string; rows: ReadonlyArray<ReadonlyArray<{ id: string; icon: string; isGot: boolean }>>; next: ReadonlyArray<string> }
@@ -72,6 +76,8 @@ export type ForestData = {
 export type ForestActions = {
   onAnimal: (id: string) => void
   onCall: (index: number, rare: number) => void
+  onFilter: (id: string) => void
+  onPage: (by: number) => void
 }
 
 // The Forest pane.
@@ -116,11 +122,24 @@ export const forestPane = (els: Elements, d: ForestData, act: ForestActions) => 
 
     <Box flexDirection="column">
       <Text bold>{d.friendsTitle}</Text>
+      <Box flexDirection="row" gap={1}>
+        {d.shelf.filters.map(c => (
+          <Button key={`filter-${c.id}`} label={`${c.isOn ? '▸ ' : ''}${c.label}`} onPress={() => act.onFilter(c.id)} />
+        ))}
+      </Box>
+      {d.friends.length === 0 && <Text dimColor>No friends here yet · rare forms come from rare pulls in new sessions~</Text>}
       {cardRows(d.friends, d.columns).map((row, n) => (
         <Box key={`cards-${n}`} flexDirection="row" gap={1}>
           {row.map(f => friendCard(els, f, act))}
         </Box>
       ))}
+      {d.shelf.pages > 1 && (
+        <Box flexDirection="row" gap={1} alignItems="center">
+          <Button key="page-prev" label="◀ prev" onPress={() => act.onPage(-1)} />
+          <Text dimColor>page {d.shelf.page + 1}/{d.shelf.pages}</Text>
+          <Button key="page-next" label="next ▶" onPress={() => act.onPage(1)} />
+        </Box>
+      )}
     </Box>
 
     <Box flexDirection="column">
