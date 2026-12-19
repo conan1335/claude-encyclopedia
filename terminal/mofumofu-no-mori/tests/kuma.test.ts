@@ -514,6 +514,12 @@ test('/kuma animal turns every character into the chosen animal, and only the lo
   const { sig, ...rest } = saved
   expect(sig).toBe(signBackup(rest))
 
+  // The quick way: /mofu <animal>, aliases too; other words still work as before.
+  const dog = (await run($, 'dog', 'mofu')).text ?? ''
+  expect(dog).toContain('a dog now')
+  expect(kept['animal']).toBe('dog')
+  expect(((await run($, 'bunny', 'mofu')).text ?? '')).toContain('a rabbit now')
+  expect(((await run($, 'stats', 'mofu')).text ?? '')).toContain('文学うさぎ')
   const rabbit = (await run($, 'animal rabbit')).text ?? ''
   expect(rabbit).toContain('文学うさぎ')
   const back = (await run($, 'animal bear')).text ?? ''

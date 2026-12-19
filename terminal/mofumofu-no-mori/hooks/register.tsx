@@ -212,7 +212,11 @@ const registerCommands = async ($: EngineInterface): Promise<void> => {
   const before = animalCommand
   const made = await $.command.register({ name: ANIMAL.cmd, description: commandHelp(ANIMAL.cmd) })
   animalCommand = { name: ANIMAL.cmd, dispose: made.dispose }
-  await $.command.register({ name: COMMON_CMD, description: commandHelp(COMMON_CMD) })
+  await $.command.register({
+    name: COMMON_CMD,
+    description: T(`${ANIMAL.icon} Switch animal: /mofu bear · dog · cat · bird · rabbit. Anything else works as /kuma does`),
+    argumentHint: '[bear|dog|cat|bird|rabbit]',
+  })
   if (before !== null) await before.dispose().catch(() => undefined)
 }
 
@@ -1499,7 +1503,12 @@ export const register: Register = on => {
 
   // One answer for every name: /mofu, and each animal's own command.
   for (const name of COMMAND_NAMES) on('command.run', { command: name }, async ($, e) => {
-    const [verb = '', arg = ''] = e.args.trim().toLowerCase().split(/\s+/)
+    const words = e.args.trim().toLowerCase().split(/\s+/)
+    // /mofu cat: the quick way to switch animals (the same as /kuma animal cat).
+    // The plurals (/mofu bears, /mofu cats) still list your friends.
+    const one = words[0] ?? ''
+    const isQuickSwitch = e.command === COMMON_CMD && words.length === 1 && findAnimal(one) !== undefined && !ANIMALS.some(a => a.words === one)
+    const [verb = '', arg = ''] = isQuickSwitch ? ['animal', words[0] ?? ''] : words
     const me = await $.session.id()
     await loadLook($)
     await registerCommands($)
@@ -1513,7 +1522,7 @@ export const register: Register = on => {
       if (arg === '') {
         const rows = ANIMALS.map(a =>
           `  ${a.id === ANIMAL.id ? '▸' : ' '} ${a.icon} ${a.id.padEnd(7)} ${animalize(a, base.face)}  ${animalize(a, base.kana)}   /kuma animal ${a.id}`)
-        return { text: [`🐾 Choose your animal (now ${ANIMAL.icon} ${ANIMAL.word})`, ...rows, '', '  Only the look changes: your collection, hearts and nicknames stay.'].join('\n'), isTextDisplayOnly: true as const }
+        return { text: [`🐾 Choose your animal (now ${ANIMAL.icon} ${ANIMAL.word})`, ...rows, '', '  Quick: /mofu cat · /mofu dog · …   Only the look changes: your collection, hearts and nicknames stay.'].join('\n'), isTextDisplayOnly: true as const }
       }
       const animal = findAnimal(arg)
       if (animal === undefined) {

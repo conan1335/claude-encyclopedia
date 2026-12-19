@@ -56,7 +56,8 @@ At the prompt of a Claude Code session in a terminal:
 
 ## Commands
 
-`/mofu` always works. Your animal also has its own command, which the help text uses:
+`/mofu` always works, and `/mofu cat` (or `dog`, `bird`, `rabbit`, `bear`) is the quick way to
+switch animals. Your animal also has its own command, which the help text uses:
 🐻 `/kuma` · 🐶 `/inu` · 🐱 `/neko` · 🐦 `/tori` · 🐰 `/usagi`. The examples below use `/kuma`.
 
 | Command | What it does |
