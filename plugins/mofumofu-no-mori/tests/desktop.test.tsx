@@ -222,6 +222,13 @@ test('the Forest pane shows friends as cards, the rarest first, a page at a time
     await ui.press({ key: 'filter-SR' })
     expect(await ui.find({ key: 'call-chef-SR' } as never)).toBeDefined()
     expect(await ui.find({ key: 'call-poet-SSR' } as never)).toBeUndefined()
+    // The N chip: friends with no rare form yet.
+    await ui.press({ key: 'filter-N' })
+    expect(await ui.find({ key: 'filter-N' } as never)).toBeDefined()
+    expect(await cards()).toBe(12)
+    expect(await ui.find({ key: 'call-chef-SR' } as never)).toBeUndefined()
+    expect(await ui.find({ key: 'call-poet-SSR' } as never)).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^(👑 SSR|🌸 SR)$/ })).toBeUndefined()
     await ui.press({ key: 'filter-all' })
     expect(await cards()).toBe(12)
 

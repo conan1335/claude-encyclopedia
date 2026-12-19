@@ -430,6 +430,31 @@ test('a store edited by hand is put back from the signed backup', async ($, on) 
   if (!found.includes(`${ssrRoyal}:SSR`)) expect((kept['met'] ?? []) as string[]).not.toContain(ssrRoyal)
 })
 
+test('the edited-store warning is said once a day, however many sessions start', async ($, on) => {
+  const toasts: string[] = []
+  const d = new Date()
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const store = { ...sealed({ hearts: { miko: 5 }, met: ['miko'] }), hearts: { miko: 500 }, restoredOn: today }
+  const kept = await startWithFiles($, on, store, { [LOCAL]: signed(honest) }, toasts)
+  // Still put back, but not said again today.
+  expect(((kept['hearts'] ?? {}) as Record<string, number>).miko).toBe(5)
+  expect(toasts.some(t => t.includes('edited outside the forest'))).toBe(false)
+})
+
+test('a badge given back after a restore is not announced again', async ($, on) => {
+  const toasts: string[] = []
+  // The store lost its nickname badge (a restore from an older backup), but it was announced before.
+  const kept = await startWithFiles($, on, { ...sealed({ hearts: { miko: 5 }, met: ['miko'] }), announced: ['nickname'] }, {}, toasts)
+  await $.command.run({ command: 'kuma', args: 'nickname miko Mimi' } as never)
+  expect((kept['badges'] ?? []) as string[]).toContain('nickname')
+  expect(toasts.some(t => t.includes('名付け親'))).toBe(false)
+  // A badge never announced is still announced, once.
+  await $.command.run({ command: 'kuma', args: 'pin miko' } as never)
+  await $.command.run({ command: 'kuma', args: 'random' } as never)
+  await $.command.run({ command: 'kuma', args: 'pin miko' } as never)
+  expect(toasts.filter(t => t.includes('推し')).length).toBe(1)
+})
+
 test('a backup edited by hand is ignored', async ($, on) => {
   const toasts: string[] = []
   // Signed for 5 hearts, then edited to 400 and a found SSR royal.

@@ -579,11 +579,20 @@ const reseal = async ($: EngineInterface): Promise<void> => {
 // cleared here and the signed backups put the real progress back. An empty store needs no seal.
 // A store with no seal at all is from before seals existed: it is trusted once (cleaned and
 // sealed), unless a signed backup already exists, which means the seal was removed by hand.
+// Another session (or this one, reloading) may be between writing a value and its new seal, so
+// a seal that does not match is read again a few times before the store counts as edited.
+const SEAL_CHECKS = 12
 const verifyStore = async ($: EngineInterface): Promise<boolean> => {
-  const p = await readProgress($)
-  const isEmpty = Object.keys(p.hearts).length + p.met.length + p.found.length + p.badges.length + p.days.length + p.kanjiSolved === 0
-  const seal = await $.store.get('seal')
-  if (isEmpty || seal === sealOf(p)) return true
+  let p = await readProgress($)
+  let seal = await $.store.get('seal')
+  for (let check = 0; check < SEAL_CHECKS; check += 1) {
+    const isEmpty = Object.keys(p.hearts).length + p.met.length + p.found.length + p.badges.length + p.days.length + p.kanjiSolved === 0
+    if (isEmpty || seal === sealOf(p)) return true
+    if (check < SEAL_CHECKS - 1) {
+      p = await readProgress($)
+      seal = await $.store.get('seal')
+    }
+  }
   if (seal === undefined || seal === null) {
     let isSignedBefore = false
     for (const file of await backupFiles($)) {
@@ -1226,7 +1235,9 @@ const award = async ($: EngineInterface, id: string): Promise<void> => {
     isNew = !have.includes(id)
     return isNew ? [...have, id] : have
   })
-  if (isNew) {
+  // Announced once ever: a badge given back after a restore from the backup is not news.
+  if (isNew && !asList(await $.store.get('announced')).includes(id)) {
+    await editStore($, 'announced', asList, seen => (seen.includes(id) ? seen : [...seen, id]))
     toast($, `🏆 実績解除! ${badge.icon} ${badge.jp} · ${badge.en}`, { timeoutMs: 8000 })
   }
 }
@@ -1791,13 +1802,15 @@ export const register: Register = on => {
     // dozen pictures are drawn at a time.
     const has = (b: Bear, tag: 'SSR' | 'SR') => (isRoyal(b) ? pick(RARE, b.tier ?? 0).tag === tag : found.includes(`${b.id}:${tag}`))
     const view = await read($, shelf)
-    const inFilter = (filter: ShelfFilter) => (filter === 'all' ? got : got.filter(({ b }) => has(b, filter)))
+    // N: friends with no rare form yet (their card has no SR or SSR tag).
+    const inFilter = (filter: ShelfFilter) =>
+      filter === 'all' ? got : filter === 'N' ? got.filter(({ top }) => top === 0) : got.filter(({ b }) => has(b, filter))
     const listed = inFilter(view.filter)
     const pages = Math.max(1, Math.ceil(listed.length / CARDS_PER_PAGE))
     const page = Math.min(Math.max(0, view.page), pages - 1)
     const onPage = listed.slice(page * CARDS_PER_PAGE, (page + 1) * CARDS_PER_PAGE)
     const FILTERS: { id: ShelfFilter; label: string }[] = [
-      { id: 'all', label: 'All' }, { id: 'SSR', label: '👑 SSR' }, { id: 'SR', label: '🌸 SR' },
+      { id: 'all', label: 'All' }, { id: 'SSR', label: '👑 SSR' }, { id: 'SR', label: '🌸 SR' }, { id: 'N', label: '🐾 N' },
     ]
     // Pictures where the surface draws them (the desktop app); text faces on the terminal.
     const isDesktop = e.surface === 'desktop'
@@ -1859,10 +1872,17 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     if (!(await verifyStore($))) {
-      toast($, '🌲 Your bear progress was edited outside the forest, so it was put back from your last backup ʕ•ᴥ•ʔ', { timeoutMs: 10000 })
+      // Said once a day, however many sessions start.
+      const today = todayKey(new Date())
+      if ((await $.store.get('restoredOn')) !== today) {
+        await $.store.set('restoredOn', today)
+        toast($, '🌲 Your bear progress was edited outside the forest, so it was put back from your last backup ʕ•ᴥ•ʔ', { timeoutMs: 10000 })
+      }
     }
     await syncShared($)
     await reseal($)
+    // The badges already announced, from before 'announced' was kept: these are not news.
+    if ((await $.store.get('announced')) === undefined) await $.store.set('announced', asList(await $.store.get('badges')))
     await loadLook($)
     await registerCommands($)
     await refreshMeter($)
