@@ -15,6 +15,10 @@ declare module 'claude-code' {
       activity: string | null
       helpers: Helper[]
       waiting: string | null
+      // The context meter (0-100) for the desktop app's card, and a counter bumped when the
+      // animal or a nickname changes, so the desktop's drawings redraw.
+      meter: number | null
+      look: number
     }
   }
 }

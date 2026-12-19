@@ -1,6 +1,7 @@
 # 🐾🌲 もふもふの森 Fluffy Forest (mofumofu-no-mori)
 
-A cute Japanese companion plugin for Claude Code in the terminal. A friend keeps you company
+A cute Japanese companion plugin for Claude Code, in the terminal and in the Claude desktop
+app. A friend keeps you company
 while you code (a bear, dog, cat, bird or rabbit, your choice): it greets you, reacts to what
 Claude is doing, cheers when a task is done, and slowly becomes your friend.
 
@@ -19,6 +20,30 @@ At the prompt of a Claude Code session in a terminal:
 ```
 /plugin install mofumofu-no-mori --marketplace conan1335/claude-encyclopedia
 ```
+
+In the desktop app: **+** next to the prompt box → **Plugins** → **Add marketplace**
+(`conan1335/claude-encyclopedia`) → **Add plugin**. Installed once at the user scope, it runs in
+both.
+
+## macOS, Windows and Linux
+
+It runs wherever Claude Code does. The save lives in `~/.mofumofu-no-mori` (on Windows
+`%USERPROFILE%\.mofumofu-no-mori`), with a copy in iCloud Drive when there is one: macOS's, or
+iCloud for Windows' `%USERPROFILE%\iCloudDrive`. The update reminder uses Homebrew where Claude
+Code came from Homebrew, and `claude update` everywhere else.
+
+## Terminal and desktop app
+
+The same friends, hearts, levels, nicknames, animal and found characters in both: every install
+(the terminal, the desktop app, another computer) shares one save (see Backup below).
+
+| | Terminal | Desktop app (Code tab) |
+|---|---|---|
+| Welcome | The sign at the top | The 🌲 Forest pane: `/mofu forest`, or the 🌲 forest button |
+| Friend, level, context meter | The status line | A card beside the prompt |
+| Friend row, helpers, waiting line | Above the prompt | Above the prompt |
+| Spinner words | ✓ | ✓ |
+| Switch animal or friend | `/mofu cat`, `/kuma next` | The same, or the buttons in the Forest pane |
 
 ## What it does
 
@@ -50,9 +75,12 @@ At the prompt of a Claude Code session in a terminal:
 - **Daily things.** Omikuji fortune, Japanese word of the day, a kanji quiz, Japanese and Thai
   holidays, seasons, and badges.
 - **Update reminder.** A heads-up when a newer Claude Code is out (Homebrew or npm installs).
-- **Backup.** Progress is saved to `~/.mofumofu-no-mori/backup.json` and, when available, to
-  iCloud Drive (`Claude Mofumofu/`), and merged back at every session start. Progress and backups
-  are sealed and signed, so hand-edited progress is put back from the last real backup.
+- **Backup and the shared save.** Each install writes its own signed file to
+  `~/.mofumofu-no-mori/replicas/` and, when available, to iCloud Drive (`Claude Mofumofu/replicas/`),
+  and reads everyone's at every session start and after every task. Hearts add up across installs
+  (each counts only what it earned, so nothing is lost or counted twice); met and found characters
+  and badges are combined; the latest change to the animal, a nickname or the pin wins. Progress
+  and the files are sealed and signed, so hand-edited progress is put back from the real save.
 
 ## Commands
 
@@ -74,7 +102,8 @@ switch animals. Your animal also has its own command, which the help text uses:
 | `/kuma omikuji` · `word` · `holiday` · `kanji` | Fortune, word of the day, holidays, kanji quiz |
 | `/kuma sessions` | Bears in your other open sessions |
 | `/kuma update` | Check for a newer Claude Code |
-| `/kuma backup` | Where your progress is saved |
+| `/kuma forest` | The Forest pane: today's sign, your friends, the animals |
+| `/kuma backup` | Where your progress is saved, and how many installs share it |
 
 ## Notes
 
@@ -85,9 +114,9 @@ switch animals. Your animal also has its own command, which the help text uses:
 ## Development
 
 ```
-claude --plugin-dir ./terminal/mofumofu-no-mori   # run it from this folder
-claude plugin validate ./terminal/mofumofu-no-mori
-claude plugin test ./terminal/mofumofu-no-mori
+claude --plugin-dir ./plugins/mofumofu-no-mori   # run it from this folder
+claude plugin validate ./plugins/mofumofu-no-mori
+claude plugin test ./plugins/mofumofu-no-mori
 ```
 
 The bears, their words, the duos and the pull rates are data, not code. Their readable source

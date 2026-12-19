@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Friend, Helper, Mood } from '../types'
+import { badgeOf, friendArt, type Look } from './art'
+import { besideCard, FOREST_PANE, forestPane, friendPicture, MAX_FRIENDS_SHOWN, type Meter, type Picture } from './desktop'
 
 // ---- The bears (sealed data) --------------------------------------------------
 // Every bear, its words and the duos live in config/*.json, which is kept out of the
@@ -13,7 +15,7 @@ import { FOREST } from './forest.gen'
 
 type ActKind = 'search' | 'read' | 'edit' | 'shell' | 'web' | 'memory' | 'plan' | 'service' | 'ask'
 
-type Bear = {
+export type Bear = {
   id: string
   name: string
   kana: string
@@ -32,6 +34,8 @@ type Bear = {
   done: readonly string[]
   // How it says what Claude is doing; the rest use the plain verb.
   verbs?: Partial<Record<ActKind, string>>
+  // Its costume and pose in the desktop app's pictures (art.ts).
+  look?: Look
 }
 
 type Duo = { a: string; b: string; title: string; lines: Readonly<Record<string, string>> }
@@ -71,7 +75,7 @@ const FOREST_DATA = openForest(FOREST)
 // Only the look changes (face, name, wording): the collection, hearts and nicknames stay.
 
 export type AnimalId = 'bear' | 'dog' | 'cat' | 'bird' | 'rabbit'
-type Animal = {
+export type Animal = {
   id: AnimalId
   icon: string
   kana: string
@@ -142,7 +146,8 @@ const animalize = (animal: Animal, text: string): string => {
 
 let ANIMAL: Animal = animalOf('bear')
 // Text shown to the person, in the chosen animal's words.
-const T = (text: string): string => animalize(ANIMAL, text)
+// Help and hints name /mofu, which works whatever the animal (written /kuma in this file).
+const T = (text: string): string => animalize(ANIMAL, text.replace(/\/kuma\b/g, '/mofu'))
 
 type View = {
   bears: Bear[]
@@ -198,8 +203,12 @@ const nameOf = (bear: Bear): string => {
 // start, before each /kuma command and on its heartbeat, so a change shows in all sessions.
 const loadLook = async ($: EngineInterface): Promise<void> => {
   const animal = animalOf(await $.store.get('animal'))
+  const nicknames = asNicknames(await $.store.get('nicknames'))
+  const isChanged = animal.id !== ANIMAL.id || JSON.stringify(nicknames) !== JSON.stringify(NICKNAMES)
   if (animal.id !== ANIMAL.id) applyAnimal(animal)
-  NICKNAMES = asNicknames(await $.store.get('nicknames'))
+  NICKNAMES = nicknames
+  // The desktop's drawings read this, so they redraw in the new look.
+  if (isChanged) await update($, look, n => n + 1)
 }
 // /mofu always; the animal's own command (/kuma, /inu, /neko, /tori, /usagi) next to it,
 // swapped when the animal changes.
@@ -251,6 +260,8 @@ const friend = atom({ plugin: 'mofumofu-no-mori', key: 'friend' } as const, { ta
 const activity = atom({ plugin: 'mofumofu-no-mori', key: 'activity' } as const, null as string | null)
 const helpers = atom({ plugin: 'mofumofu-no-mori', key: 'helpers' } as const, [] as Helper[])
 const waiting = atom({ plugin: 'mofumofu-no-mori', key: 'waiting' } as const, null as string | null)
+const meter = atom({ plugin: 'mofumofu-no-mori', key: 'meter' } as const, null as number | null)
+const look = atom({ plugin: 'mofumofu-no-mori', key: 'look' } as const, 0)
 
 // ---- Small helpers ----------------------------------------------------------
 
@@ -267,7 +278,51 @@ const hash = (text: string): number => {
 const findBear = (word: string): number =>
   word === '' ? -1 : BEARS.findIndex(b => b.id === (BEAR_ARGS[word] ?? word) || b.name.toLowerCase().includes(word))
 
-const home = (path: string): string => path.replace(/^\/Users\/[^/]+/, '~')
+// A path in the home folder, shown short: /Users/me/x (macOS) or C:/Users/me/x (Windows) is ~/x.
+const home = (path: string): string => path.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/, '~')
+
+// ---- Where things are, on macOS, Windows or Linux -----------------------------------
+
+type Place = {
+  platform: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown'
+  // The home folder, with forward slashes (Windows takes them too); null where none is known.
+  home: string | null
+  temp: string
+  // iCloud Drive's folder: macOS's, or iCloud for Windows' (%USERPROFILE%\iCloudDrive).
+  icloud: string | null
+  // What to call this computer in messages.
+  machine: string
+}
+const slashes = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
+const placeOf = async ($: EngineInterface): Promise<Place> => {
+  const info = await $.session.info().catch(() => null)
+  // Each variable by its literal name, so the engine can list what the plugin reads.
+  const set = (v: string | undefined): string | undefined => (v === undefined || v === '' ? undefined : v)
+  const drive = set(await $.env.get('HOMEDRIVE').catch(() => undefined))
+  const path = set(await $.env.get('HOMEPATH').catch(() => undefined))
+  const raw =
+    set(await $.env.get('HOME').catch(() => undefined)) ??
+    set(await $.env.get('USERPROFILE').catch(() => undefined)) ??
+    (drive !== undefined && path !== undefined ? `${drive}${path}` : undefined)
+  const userHome = raw === undefined ? null : slashes(raw)
+  const platform = info?.platform ?? (userHome !== null && /^[A-Za-z]:\//.test(userHome) ? 'windows' : 'unknown')
+  let icloud: string | null = null
+  if (userHome !== null) {
+    for (const candidate of [`${userHome}/Library/Mobile Documents/com~apple~CloudDocs`, `${userHome}/iCloudDrive`]) {
+      if (await $.fs.exists(candidate).catch(() => false)) {
+        icloud = candidate
+        break
+      }
+    }
+  }
+  const temp = slashes(
+    set(await $.env.get('TMPDIR').catch(() => undefined)) ??
+      set(await $.env.get('TEMP').catch(() => undefined)) ??
+      set(await $.env.get('TMP').catch(() => undefined)) ??
+      '/tmp',
+  )
+  return { platform, home: userHome, temp, icloud, machine: platform === 'macos' ? 'Mac' : 'computer' }
+}
 
 const ago = (ms: number): string => {
   const minutes = Math.floor(ms / 60000)
@@ -417,7 +472,7 @@ const asList = (value: unknown): string[] => (Array.isArray(value) ? (value as s
 // a checksum the mod writes along with every change. Edited by hand, the store no longer
 // matches its seal, and it is restored from the signed backups at the next session start.
 // Backups carry a signature the same way, and one that does not match is ignored.
-// The files are on your own Mac, so this stops casual editing, not someone who reads this code.
+// The files are on your own computer, so this stops casual editing, not someone who reads this code.
 
 // The salt keeps its first wording, so progress sealed and backups signed before the rename stay valid.
 const SEAL_SALT = 'kuma-no-mori · 🐻🌲 · the forest remembers'
@@ -443,8 +498,14 @@ export type Progress = {
   badges: string[]
   days: string[]
   kanjiSolved: number
+  // The shared save's ledger (see Shared save): sealed too, once there is one.
+  base?: Tally
+  gains?: Tally
 }
-const SEALED = ['hearts', 'met', 'found', 'badges', 'days', 'kanjiSolved'] as const
+// Hearts and solved kanji: the totals carried over from before the shared save (base), or
+// what one install earned itself (gains).
+export type Tally = { hearts: Record<string, number>; kanji: number }
+const SEALED = ['hearts', 'met', 'found', 'badges', 'days', 'kanjiSolved', 'base', 'gains'] as const
 const asCount = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0)
 const canonical = (p: Progress): string =>
   JSON.stringify([
@@ -454,7 +515,23 @@ const canonical = (p: Progress): string =>
     [...p.badges].sort(),
     [...p.days].sort(),
     p.kanjiSolved,
+    // Only once there is a ledger, so a seal from before it stays valid.
+    ...(p.base !== undefined || p.gains !== undefined ? [stable(p.base ?? null), stable(p.gains ?? null)] : []),
   ])
+// JSON with the keys of every object sorted, so the same value always signs the same.
+const stable = (v: unknown): string =>
+  Array.isArray(v)
+    ? `[${v.map(stable).join(',')}]`
+    : v !== null && typeof v === 'object'
+      ? `{${Object.keys(v as Record<string, unknown>).filter(k => (v as Record<string, unknown>)[k] !== undefined).sort()
+          .map(k => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`
+      : JSON.stringify(v) ?? 'null'
+const asTally = (v: unknown): Tally => {
+  const o = v !== null && typeof v === 'object' ? (v as { hearts?: unknown; kanji?: unknown }) : {}
+  const hearts: Record<string, number> = {}
+  for (const [id, n] of Object.entries(asCounts(o.hearts))) if (FOREST_DATA.bears.some(b => b.id === id) && asCount(n) > 0) hearts[id] = asCount(n)
+  return { hearts, kanji: asCount(o.kanji) }
+}
 export const sealOf = (p: Progress): string => digest(`store:${canonical(p)}`)
 
 // Drop what the mod could never have written: unknown bears, royals marked as met without
@@ -477,6 +554,8 @@ const cleanProgress = (p: Progress): Progress => {
     badges: p.badges.filter(id => BADGES.some(b => b.id === id)),
     days: p.days.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)),
     kanjiSolved: asCount(p.kanjiSolved),
+    ...(p.base !== undefined ? { base: asTally(p.base) } : {}),
+    ...(p.gains !== undefined ? { gains: asTally(p.gains) } : {}),
   }
 }
 
@@ -487,6 +566,8 @@ const readProgress = async ($: EngineInterface): Promise<Progress> => ({
   badges: asList(await $.store.get('badges')),
   days: asList(await $.store.get('days')),
   kanjiSolved: asCount(await $.store.get('kanjiSolved')),
+  ...((await $.store.get('base')) !== undefined ? { base: asTally(await $.store.get('base')) } : {}),
+  ...((await $.store.get('gains')) !== undefined ? { gains: asTally(await $.store.get('gains')) } : {}),
 })
 
 const reseal = async ($: EngineInterface): Promise<void> => {
@@ -507,9 +588,10 @@ const verifyStore = async ($: EngineInterface): Promise<boolean> => {
     for (const file of await backupFiles($)) {
       if ((await readBackup($, file.path).catch(() => null)) !== null) isSignedBefore = true
     }
+    if ((await readAllShared($)).length > 0) isSignedBefore = true
     if (!isSignedBefore) {
       const clean = cleanProgress(p)
-      for (const key of SEALED) await $.store.set(key, clean[key])
+      for (const key of SEALED) if (clean[key] !== undefined) await $.store.set(key, clean[key])
       await reseal($)
       return true
     }
@@ -947,7 +1029,7 @@ const finishHelper = async ($: EngineInterface, agentId: string, ok: boolean): P
   await update($, helpers, all => all.map(h => (h.agentId === agentId ? { ...h, done: now, ok, doing: ok ? '🍵 resting' : '💦 needs a break' } : h)))
   const bear = pick(BEARS, helper.bear)
   if (ok && helper.bear !== (await read($, companion))) {
-    await editStore($, 'hearts', asCounts, c => ({ ...c, [bear.id]: (c[bear.id] ?? 0) + 1 }))
+    await addHeart($, bear.id)
   }
   toast($, ok
     ? `🍵 ${bear.face} ${nameOf(bear)} finished "${helper.task}" and is having tea ♥+1`
@@ -971,19 +1053,24 @@ const WAIT_NOTIFY_MS = 30 * 1000
 // 🍯▰▰▰▱▱ 58% for bears, 🦴 for dogs, 🐟 for cats, 🌾 for birds, 🥕 for rabbits. The GSD
 // status line's scale and colours: green below 50%, yellow from 50%, orange from 65%, red from
 // 80%; segments are counted down (floor), as GSD counts its bar.
-const honeyJar = (percent: number | undefined): string => {
+const meterOf = (percent: number | null | undefined): Meter => {
   const p = Math.max(0, Math.min(100, Math.round(percent ?? 0)))
   const filled = Math.min(5, Math.floor(p / 20))
-  const color = p >= 80 ? '\x1b[31m' : p >= 65 ? '\x1b[38;5;208m' : p >= 50 ? '\x1b[33m' : '\x1b[32m'
-  const note = p >= 80 ? ' almost full!' : ''
-  return `${ANIMAL.food.icon}${color}${'▰'.repeat(filled)}${'▱'.repeat(5 - filled)} ${p}%${note}\x1b[0m`
+  const color = p >= 80 ? '#e5534b' : p >= 65 ? '#ff8700' : p >= 50 ? '#d4a72c' : '#57ab5a'
+  return { icon: ANIMAL.food.icon, bar: `${'▰'.repeat(filled)}${'▱'.repeat(5 - filled)}`, percent: p, color, note: p >= 80 ? ' almost full!' : '' }
+}
+const honeyJar = (percent: number | undefined): string => {
+  const m = meterOf(percent)
+  const ansi = m.percent >= 80 ? '\x1b[31m' : m.percent >= 65 ? '\x1b[38;5;208m' : m.percent >= 50 ? '\x1b[33m' : '\x1b[32m'
+  return `${m.icon}${ansi}${m.bar} ${m.percent}%${m.note}\x1b[0m`
 }
 
-// GSD writes its context figure for this session to $TMPDIR/claude-ctx-<session>.json (used_pct).
+// GSD writes its context figure for this session to <temp>/claude-ctx-<session>.json (used_pct):
+// $TMPDIR on macOS and Linux, %TEMP% on Windows.
 const gsdBridge = async ($: EngineInterface): Promise<number | undefined> => {
   try {
     const id = await $.session.id()
-    const tmp = (await $.env.get('TMPDIR')) ?? '/tmp'
+    const tmp = (await placeOf($)).temp
     const path = `${tmp.replace(/\/$/, '')}/claude-ctx-${id}.json`
     if (!(await $.fs.exists(path))) return undefined
     const used = (JSON.parse(await $.fs.read(path)) as { used_pct?: unknown }).used_pct
@@ -1034,7 +1121,9 @@ const isNewer = (latest: string, current: string): boolean => {
 
 // Which way Claude Code was installed decides where to look and what to run.
 const updateSource = async ($: EngineInterface): Promise<{ url: string; how: string; channel: string; read: (text: string) => string }> => {
-  for (const root of ['/opt/homebrew/Caskroom', '/usr/local/Caskroom']) {
+  // Homebrew is macOS's (and Linux's); Windows installs update with `claude update`.
+  const roots = (await placeOf($)).platform === 'windows' ? [] : ['/opt/homebrew/Caskroom', '/usr/local/Caskroom', '/home/linuxbrew/.linuxbrew/Caskroom']
+  for (const root of roots) {
     for (const cask of ['claude-code@latest', 'claude-code']) {
       if (await $.fs.exists(`${root}/${cask}`).catch(() => false)) {
         return {
@@ -1156,7 +1245,7 @@ const partnerIn = (all: Sessions, me: string, mine: number, now: number): number
 }
 
 // ---- Automatic backup (iCloud Drive) ------------------------------------------
-// Progress lives in the plugin store on this Mac. A copy is kept in iCloud Drive and
+// Progress lives in the plugin store on this computer. A copy is kept in iCloud Drive and
 // merged back at every session start, so a new laptop, a reinstall or a moved mod
 // folder picks up where it left off. Merging only ever adds: the higher heart count
 // per bear, and the union of badges, met bears, days and rare finds.
@@ -1186,21 +1275,20 @@ export const signBackup = (b: Backup): string => {
   return digest(`backup:${canonical(b)}|${JSON.stringify([b.savedAt, b.kichi, b.omikuji, b.pinned])}${look}`)
 }
 
-const LOCAL_WHERE = '~/.mofumofu-no-mori (this Mac only)'
+const LOCAL_WHERE = '~/.mofumofu-no-mori (this computer only)'
 const ICLOUD_WHERE = 'iCloud Drive › Claude Mofumofu'
 const OLD_WHERE = 'the kuma-no-mori backup (before the rename)'
 
-// Where the backup lives: iCloud Drive when this Mac has it, and always a local copy as well,
-// so a refused iCloud write (macOS privacy settings, or iCloud busy syncing) never loses progress.
-// The backups from when the plugin was called kuma-no-mori are read (never written), so that
-// progress carries over to mofumofu-no-mori.
+// Where the backup lives: iCloud Drive when this computer has it (macOS, or iCloud for Windows),
+// and always a local copy as well, so a refused iCloud write never loses progress.
+// The single backups from before the shared save (and from when the plugin was called
+// kuma-no-mori): read so that progress carries over, never written again.
 type BackupFile = { path: string; where: string; old?: boolean }
 const backupFiles = async ($: EngineInterface): Promise<BackupFile[]> => {
-  const home = await $.env.get('HOME')
-  if (home === undefined || home === '') return []
+  const { home, icloud } = await placeOf($)
+  if (home === null) return []
   const files: BackupFile[] = []
-  const icloud = `${home}/Library/Mobile Documents/com~apple~CloudDocs`
-  if (await $.fs.exists(icloud).catch(() => false)) {
+  if (icloud !== null) {
     files.push({ path: `${icloud}/Claude Mofumofu/mofumofu-no-mori-backup.json`, where: ICLOUD_WHERE })
     files.push({ path: `${icloud}/Claude Kuma/kuma-no-mori-backup.json`, where: OLD_WHERE, old: true })
   }
@@ -1247,81 +1335,317 @@ const readBackup = async ($: EngineInterface, path: string): Promise<Backup | nu
 // Paths whose write already failed in this session, so the warning shows once and not every turn.
 const warned = new Set<string>()
 
-// Merge each backup into the store, then write the merged result back to every backup.
-const syncBackup = async ($: EngineInterface): Promise<Map<string, string>> => {
+// ---- Shared save -----------------------------------------------------------------
+// Every install of the plugin (the terminal, the desktop app, a --plugin-dir folder, another
+// computer, macOS or Windows) keeps its own store, so they share progress through files: each install writes one
+// signed file of its own into replicas/ (in ~/.mofumofu-no-mori and in iCloud Drive), and
+// reads everyone's.
+//   - Hearts and solved kanji: each install counts only what it earned itself (its gains);
+//     the total is the base (carried over from the single backups before this) plus every
+//     install's gains, so two installs earning at once never lose a heart.
+//   - Met and found characters, badges, visit days: everything any install has.
+//   - The animal, the nicknames and the pin: the latest change wins, wherever it was made,
+//     and a removed nickname or pin stays removed.
+
+type Stamp<T> = { value: T; at: number }
+export type Shared = {
+  v: 2
+  replica: string
+  savedAt: number
+  base: Tally
+  gains: Tally
+  met: string[]
+  found: string[]
+  badges: string[]
+  days: string[]
+  kichi: { date: string; streak: number } | null
+  omikuji: Drawn | null
+  pinned: Stamp<number | null>
+  animal: Stamp<AnimalId>
+  nicknames: Record<string, Stamp<string | null>>
+  sig?: string
+}
+// When each part of the look was last changed here (0: never).
+type Clock = { animal: number; pinned: number; nick: Record<string, number> }
+
+export const signShared = (s: Shared): string => digest(`shared:${stable({ ...s, sig: undefined })}`)
+
+const asStamp = <T,>(v: unknown, value: (x: unknown) => T): Stamp<T> => {
+  const o = v !== null && typeof v === 'object' ? (v as { value?: unknown; at?: unknown }) : {}
+  return { value: value(o.value), at: typeof o.at === 'number' ? o.at : 0 }
+}
+const asClock = (v: unknown): Clock => {
+  const o = v !== null && typeof v === 'object' ? (v as { animal?: unknown; pinned?: unknown; nick?: unknown }) : {}
+  return { animal: asCount(o.animal), pinned: asCount(o.pinned), nick: asCounts(o.nick) }
+}
+const asPin = (x: unknown): number | null => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < FOREST_DATA.bears.length ? x : null)
+
+const SHARED_DIR = 'replicas'
+const sharedDirs = async ($: EngineInterface): Promise<{ dir: string; where: string }[]> => {
+  const { home, icloud } = await placeOf($)
+  if (home === null) return []
+  const dirs: { dir: string; where: string }[] = []
+  if (icloud !== null) dirs.push({ dir: `${icloud}/Claude Mofumofu/${SHARED_DIR}`, where: ICLOUD_WHERE })
+  dirs.push({ dir: `${home}/.mofumofu-no-mori/${SHARED_DIR}`, where: LOCAL_WHERE })
+  return dirs
+}
+
+const readShared = async ($: EngineInterface, path: string): Promise<Shared | null> => {
+  try {
+    const raw = JSON.parse(await $.fs.read(path)) as Partial<Shared>
+    if (raw.v !== 2 || typeof raw.replica !== 'string' || typeof raw.sig !== 'string') return null
+    const nicknames: Record<string, Stamp<string | null>> = {}
+    for (const [id, stamp] of Object.entries(raw.nicknames ?? {})) {
+      if (!FOREST_DATA.bears.some(b => b.id === id)) continue
+      nicknames[id] = asStamp(stamp, x => (typeof x === 'string' && cleanNickname(x) !== '' ? cleanNickname(x) : null))
+    }
+    const shared: Shared = {
+      v: 2,
+      replica: raw.replica,
+      savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : 0,
+      base: asTally(raw.base),
+      gains: asTally(raw.gains),
+      met: asList(raw.met),
+      found: asList(raw.found),
+      badges: asList(raw.badges),
+      days: asList(raw.days),
+      kichi: asKichi(raw.kichi),
+      omikuji: asDrawn(raw.omikuji),
+      pinned: asStamp(raw.pinned, asPin),
+      animal: asStamp(raw.animal, x => animalOf(x).id),
+      nicknames,
+    }
+    // A file without a matching signature was edited by hand (or is not ours): ignore it.
+    if (raw.sig !== signShared(shared)) return null
+    const clean = cleanProgress({ hearts: {}, met: shared.met, found: shared.found, badges: shared.badges, days: shared.days, kanjiSolved: 0 })
+    return { ...shared, met: clean.met, found: clean.found, badges: clean.badges, days: clean.days }
+  } catch {
+    return null
+  }
+}
+
+const readAllShared = async ($: EngineInterface): Promise<Shared[]> => {
+  const out: Shared[] = []
+  for (const { dir } of await sharedDirs($)) {
+    const entries = await $.fs.list(dir).catch(() => [])
+    for (const entry of entries) {
+      if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
+      const shared = await readShared($, `${dir}/${entry.name}`)
+      if (shared !== null && `${shared.replica}.json` === entry.name) out.push(shared)
+    }
+  }
+  return out
+}
+
+// This install's name in the shared save, made once.
+const replicaOf = async ($: EngineInterface): Promise<string> => {
+  const known = await $.store.get('replica')
+  if (typeof known === 'string' && /^[a-z0-9-]{6,40}$/.test(known)) return known
+  const made = `${(await $.clock.now()).toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  await $.store.set('replica', made)
+  return made
+}
+
+const maxCounts = (a: Record<string, number>, b: Record<string, number>): Record<string, number> => {
+  const out = { ...a }
+  for (const [id, n] of Object.entries(b)) out[id] = Math.max(out[id] ?? 0, n)
+  return out
+}
+const maxTally = (a: Tally, b: Tally): Tally => ({ hearts: maxCounts(a.hearts, b.hearts), kanji: Math.max(a.kanji, b.kanji) })
+const sumCounts = (...all: Record<string, number>[]): Record<string, number> => {
+  const out: Record<string, number> = {}
+  for (const c of all) for (const [id, n] of Object.entries(c)) out[id] = (out[id] ?? 0) + n
+  return out
+}
+
+// Earned here: counted in this install's gains and in the total at once.
+const addHeart = async ($: EngineInterface, id: string): Promise<Record<string, number>> => {
+  await editStore($, 'gains', asTally, g => ({ ...g, hearts: { ...g.hearts, [id]: (g.hearts[id] ?? 0) + 1 } }))
+  return (await editStore($, 'hearts', asCounts, c => ({ ...c, [id]: (c[id] ?? 0) + 1 }))) ?? {}
+}
+const addKanji = async ($: EngineInterface): Promise<number> => {
+  await editStore($, 'gains', asTally, g => ({ ...g, kanji: g.kanji + 1 }))
+  return (await editStore($, 'kanjiSolved', asCount, n => n + 1)) ?? 0
+}
+// Changed here, stamped with the time, so the latest change wins in every install.
+const stampClock = async ($: EngineInterface, change: (c: Clock, now: number) => Clock): Promise<void> => {
+  await editStore($, 'clock', asClock, change)
+}
+const setAnimal = async ($: EngineInterface, id: AnimalId): Promise<void> => {
+  await $.store.set('animal', id)
+  await stampClock($, (c, now) => ({ ...c, animal: now }))
+}
+const setPinned = async ($: EngineInterface, index: number | null): Promise<void> => {
+  if (index === null) await $.store.delete('pinned')
+  else await $.store.set('pinned', index)
+  await stampClock($, (c, now) => ({ ...c, pinned: now }))
+}
+const setNickname = async ($: EngineInterface, id: string, name: string | null): Promise<void> => {
+  await editStore($, 'nicknames', asNicknames, mine =>
+    name === null ? Object.fromEntries(Object.entries(mine).filter(([k]) => k !== id)) : { ...mine, [id]: name })
+  await stampClock($, (c, now) => ({ ...c, nick: { ...c.nick, [id]: now } }))
+}
+
+// Read everyone's files (and the single backups from before), bring this store up to date,
+// then write this install's own file. Runs at session start, after every task and change.
+const syncShared = async ($: EngineInterface): Promise<Map<string, string>> => {
   const failed = new Map<string, string>()
   try {
-    const files = await backupFiles($)
-    if (files.length === 0) return failed
-    for (const file of files) {
+    const me = await replicaOf($)
+    let base = asTally(await $.store.get('base'))
+    let gains = asTally(await $.store.get('gains'))
+    // The ledger, once: what this store held before the shared save becomes its base.
+    if ((await $.store.get('gains')) === undefined) {
+      base = maxTally(base, { hearts: asCounts(await $.store.get('hearts')), kanji: asCount(await $.store.get('kanjiSolved')) })
+    }
+    let met = asList(await $.store.get('met'))
+    let found = asList(await $.store.get('found'))
+    let badges = asList(await $.store.get('badges'))
+    let days = asList(await $.store.get('days'))
+    let kichi = asKichi(await $.store.get('kichi'))
+    let omikuji = asDrawn(await $.store.get('omikuji'))
+    let clock = asClock(await $.store.get('clock'))
+    let animal: Stamp<AnimalId> = { value: animalOf(await $.store.get('animal')).id, at: clock.animal }
+    let pinned: Stamp<number | null> = { value: asPin(await $.store.get('pinned')), at: clock.pinned }
+    const nickNow = asNicknames(await $.store.get('nicknames'))
+    const nicknames: Record<string, Stamp<string | null>> = {}
+    for (const id of new Set([...Object.keys(nickNow), ...Object.keys(clock.nick)])) nicknames[id] = { value: nickNow[id] ?? null, at: clock.nick[id] ?? 0 }
+
+    // The single backups from before the shared save: their totals only raise the base.
+    for (const file of await backupFiles($)) {
       const saved = await readBackup($, file.path).catch(() => null)
       if (saved === null) continue
-      await editStore($, 'hearts', asCounts, mine => {
-        const merged = { ...mine }
-        for (const [bear, n] of Object.entries(saved.hearts)) merged[bear] = Math.max(merged[bear] ?? 0, n)
-        return merged
-      })
-      await editStore($, 'badges', asList, mine => union(mine, saved.badges))
-      await editStore($, 'met', asList, mine => union(mine, saved.met))
-      await editStore($, 'days', asList, mine => union(mine, saved.days).sort().slice(-90))
-      await editStore($, 'found', asList, mine => union(mine, saved.found))
-      await editStore($, 'kichi', asKichi, mine => later(mine, saved.kichi))
-      await editStore($, 'omikuji', asDrawn, mine => later(mine, saved.omikuji))
-      await editStore($, 'kanjiSolved', v => (typeof v === 'number' ? v : 0), mine => Math.max(mine, saved.kanjiSolved))
-      // A pin comes back only from the current backups: /kuma random never rewrites the old ones.
-      if (file.old !== true && typeof (await $.store.get('pinned')) !== 'number' && saved.pinned !== null && saved.savedAt > 0) {
-        await $.store.set('pinned', saved.pinned)
-      }
-      // The look comes from a backup only into a store that has none yet (a new Mac, a
-      // reinstall): after that the store decides, so a removed nickname stays removed.
-      if (saved.nicknames !== undefined && (await $.store.get('nicknames')) === undefined) await $.store.set('nicknames', saved.nicknames)
-      if (saved.animal !== undefined && (await $.store.get('animal')) === undefined) await $.store.set('animal', saved.animal)
+      base = maxTally(base, { hearts: saved.hearts, kanji: saved.kanjiSolved })
+      met = union(met, saved.met)
+      found = union(found, saved.found)
+      badges = union(badges, saved.badges)
+      days = union(days, saved.days)
+      kichi = later(kichi, saved.kichi)
+      omikuji = later(omikuji, saved.omikuji)
+      // Their look is taken only into an install that never had one.
+      if (pinned.at === 0 && pinned.value === null && saved.pinned !== null) pinned = { value: saved.pinned, at: 0 }
+      if (animal.at === 0 && animal.value === 'bear' && saved.animal !== undefined) animal = { value: saved.animal, at: 0 }
+      for (const [id, name] of Object.entries(saved.nicknames ?? {})) if (nicknames[id] === undefined) nicknames[id] = { value: name, at: 0 }
     }
-    const hearts = asCounts(await $.store.get('hearts'))
-    const badges = asList(await $.store.get('badges'))
-    const met = asList(await $.store.get('met'))
-    const days = asList(await $.store.get('days'))
-    const found = asList(await $.store.get('found'))
-    const kichi = asKichi(await $.store.get('kichi'))
-    const omikuji = asDrawn(await $.store.get('omikuji'))
-    const pinnedRaw = await $.store.get('pinned')
-    const pinned = typeof pinnedRaw === 'number' ? pinnedRaw : null
-    const solvedRaw = await $.store.get('kanjiSolved')
-    const animal = animalOf(await $.store.get('animal')).id
-    const nicknames = asNicknames(await $.store.get('nicknames'))
 
-    const backup: Backup = {
-      savedAt: await $.clock.now(),
-      hearts: hearts ?? {},
-      badges: badges ?? [],
-      met: met ?? [],
-      days: days ?? [],
-      found: found ?? [],
-      kichi: kichi ?? null,
-      omikuji: omikuji ?? null,
-      pinned,
-      kanjiSolved: typeof solvedRaw === 'number' ? solvedRaw : 0,
-      ...(animal !== 'bear' ? { animal } : {}),
-      ...(Object.keys(nicknames).length > 0 ? { nicknames } : {}),
+    // Everyone's files: the highest count each install has reached, and the latest look.
+    const others: Record<string, Record<string, number>> = {}
+    const othersKanji: Record<string, number> = {}
+    for (const shared of await readAllShared($)) {
+      base = maxTally(base, shared.base)
+      if (shared.replica === me) {
+        // This install's own file (after a reset, it gives the gains back).
+        gains = maxTally(gains, shared.gains)
+      } else {
+        others[shared.replica] = maxCounts(others[shared.replica] ?? {}, shared.gains.hearts)
+        othersKanji[shared.replica] = Math.max(othersKanji[shared.replica] ?? 0, shared.gains.kanji)
+      }
+      met = union(met, shared.met)
+      found = union(found, shared.found)
+      badges = union(badges, shared.badges)
+      days = union(days, shared.days)
+      kichi = later(kichi, shared.kichi)
+      omikuji = later(omikuji, shared.omikuji)
+      if (shared.animal.at > animal.at) animal = shared.animal
+      if (shared.pinned.at > pinned.at) pinned = shared.pinned
+      for (const [id, stamp] of Object.entries(shared.nicknames)) {
+        if (stamp.at > (nicknames[id]?.at ?? -1)) nicknames[id] = stamp
+      }
     }
-    const text = JSON.stringify({ ...backup, sig: signBackup(backup) }, null, 2)
-    for (const file of files.filter(f => f.old !== true)) {
+
+    // This store, brought up to date.
+    const clean = cleanProgress({ hearts: {}, met, found, badges, days: days.sort().slice(-90), kanjiSolved: 0 })
+    await editStore($, 'base', asTally, () => base)
+    await editStore($, 'gains', asTally, g => maxTally(g, gains))
+    gains = asTally(await $.store.get('gains'))
+    const hearts = sumCounts(base.hearts, gains.hearts, ...Object.values(others))
+    const kanji = base.kanji + gains.kanji + Object.values(othersKanji).reduce((a, n) => a + n, 0)
+    await editStore($, 'hearts', asCounts, () => hearts)
+    await editStore($, 'kanjiSolved', asCount, () => kanji)
+    await editStore($, 'met', asList, () => clean.met)
+    await editStore($, 'found', asList, () => clean.found)
+    await editStore($, 'badges', asList, () => clean.badges)
+    await editStore($, 'days', asList, () => clean.days)
+    if (kichi !== null) await $.store.set('kichi', kichi)
+    if (omikuji !== null) await $.store.set('omikuji', omikuji)
+    await $.store.set('animal', animal.value)
+    if (pinned.value === null) await $.store.delete('pinned')
+    else await $.store.set('pinned', pinned.value)
+    const nickValues: Record<string, string> = {}
+    for (const [id, stamp] of Object.entries(nicknames)) if (stamp.value !== null) nickValues[id] = stamp.value
+    await $.store.set('nicknames', nickValues)
+    clock = { animal: animal.at, pinned: pinned.at, nick: Object.fromEntries(Object.entries(nicknames).map(([id, st]) => [id, st.at])) }
+    await $.store.set('clock', clock)
+
+    // This install's own file, signed, in every place.
+    const mine: Shared = {
+      v: 2,
+      replica: me,
+      savedAt: await $.clock.now(),
+      base,
+      gains,
+      met: clean.met,
+      found: clean.found,
+      badges: clean.badges,
+      days: clean.days,
+      kichi,
+      omikuji,
+      pinned,
+      animal,
+      nicknames,
+    }
+    const text = JSON.stringify({ ...mine, sig: signShared(mine) }, null, 2)
+    for (const { dir, where } of await sharedDirs($)) {
+      const path = `${dir}/${me}.json`
       try {
-        await $.fs.write(file.path, text)
-        warned.delete(file.path)
+        await $.fs.write(path, text)
+        warned.delete(path)
       } catch (error) {
-        failed.set(file.path, String(error))
-        if (!warned.has(file.path)) {
-          warned.add(file.path)
-          const more = file.where === ICLOUD_WHERE ? ' (the local copy in ~/.mofumofu-no-mori is still saved)' : ''
-          $.ui.log(`mofumofu-no-mori: could not write the backup to ${file.where}${more}: ${String(error)}`)
+        failed.set(path, String(error))
+        if (!warned.has(path)) {
+          warned.add(path)
+          const more = where === ICLOUD_WHERE ? ' (the local copy in ~/.mofumofu-no-mori is still saved)' : ''
+          $.ui.log(`mofumofu-no-mori: could not write the shared save to ${where}${more}: ${String(error)}`)
         }
       }
     }
   } catch (error) {
-    $.ui.log(`mofumofu-no-mori backup skipped: ${String(error)}`)
+    $.ui.log(`mofumofu-no-mori shared save skipped: ${String(error)}`)
   }
   return failed
+}
+
+// A friend's picture for the desktop app (art.ts), in the chosen animal and the mood: its own
+// item as the badge, petals or gold for a rare form. Height in CSS pixels; `word` adds the
+// mood's word beside it.
+const pictureOf = (bear: Bear, mood: Mood, rare: number, height: number, word: boolean): Picture => {
+  const base = FOREST_DATA.bears.find(b => b.id === bear.id) ?? bear
+  const source = friendArt({ animal: ANIMAL.id, mood, badge: badgeOf(base.face), rare: bear.tier ?? rare, seed: bear.id, word, ...(base.look !== undefined ? { look: base.look } : {}) })
+  const width = Math.round(height * (word ? 332 : 207) / 207)
+  return { source, alt: `${bear.kana} (${mood})`, width, height }
+}
+
+// How full the context is: GSD's figure when GSD writes one, else Claude Code's own.
+const contextPercent = async ($: EngineInterface): Promise<number | undefined> =>
+  (await gsdBridge($)) ?? (await $.session.usage().catch(() => null))?.context.percent
+const refreshMeter = async ($: EngineInterface): Promise<void> => {
+  const p = await contextPercent($).catch(() => undefined)
+  await update($, meter, () => (p === undefined ? null : Math.round(p)))
+}
+
+// Every character becomes this animal: the look, the command and the meter's food.
+const switchAnimal = async ($: EngineInterface, animal: Animal): Promise<void> => {
+  await setAnimal($, animal.id)
+  applyAnimal(animal)
+  await registerCommands($)
+  await syncShared($)
+  await update($, look, n => n + 1)
+}
+
+// The Forest pane: the welcome sign, your friends and the animals, where there is no welcome
+// sign (the desktop app), and on the terminal too.
+const openForestPane = async ($: EngineInterface): Promise<void> => {
+  await $.ui.open({ id: FOREST_PANE, title: T('🌲 もふもふの森 Fluffy Forest') })
 }
 
 const switchTo = async ($: EngineInterface, index: number, rare?: number) => {
@@ -1366,6 +1690,87 @@ const randomOwned = async ($: EngineInterface, index: number, rare: number): Pro
 // ---- The mod ----------------------------------------------------------------
 
 export const register: Register = on => {
+  // ---- The desktop app (its look is in desktop.tsx) ----------------------------------
+
+  // The card beside the prompt, in place of the terminal's status line. The terminal has its
+  // status line, so this draws on the desktop only.
+  on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
+    if (e.surface !== 'desktop') return next(e)
+    await read($, look)
+    const bear = pick(BEARS, await read($, companion))
+    const r = await read($, rarity)
+    const f = await read($, friend)
+    return besideCard($.ui.resolve(e), {
+      face: faceOf(bear, r),
+      name: `${kanaOf(bear, r)}${tagOf(r)}`,
+      color: bear.color,
+      level: f.level,
+      levelColor: heartColor(f.level),
+      meter: meterOf(await read($, meter)),
+      isRoomy: e.props.maxColumns >= 44,
+    })
+  })
+
+  // The Forest pane, on the desktop and the terminal alike.
+  on('ui.render', { component: 'Pane', requestId: FOREST_PANE }, async ($, e) => {
+    await read($, look)
+    const index = await read($, companion)
+    const bear = pick(BEARS, index)
+    const r = await read($, rarity)
+    const f = await read($, friend)
+    const luck = await read($, fortune)
+    const d = new Date()
+    const greet = greetingAt(d)
+    const season = seasonAt(d)
+    const holiday = holidayAt(d)
+    const word = wordOfDay(d)
+    const counts = asCounts(await $.store.get('hearts'))
+    const met = asList(await $.store.get('met'))
+    const found = asList(await $.store.get('found'))
+    // Your friends: every character you have, the closest first.
+    const got = BEARS.map((b, i) => ({ b, i }))
+      .filter(({ b }) => (isRoyal(b) ? found.some(k => k.startsWith(`${b.id}:`)) : met.includes(b.id) || (counts[b.id] ?? 0) > 0))
+      .sort((x, y) => (counts[y.b.id] ?? 0) - (counts[x.b.id] ?? 0))
+    const shown = got.slice(0, MAX_FRIENDS_SHOWN)
+    // Pictures where the surface draws them (the desktop app); text faces on the terminal.
+    const isDesktop = e.surface === 'desktop'
+
+    return forestPane($.ui.resolve(e), {
+      sign: {
+        line: `${season.icons}  ${greet.icon} ${greet.jp}!  ${season.name}`,
+        color: season.color,
+        holiday: holiday === null ? null : `${holiday.flag} 今日は ${holiday.icon} ${holiday.name} · ${holiday.en}`,
+        omikuji: luck === null ? T('🎋 今日のおみくじ: not drawn yet (/kuma omikuji)') : `🎋 今日のおみくじ: ${luck}`,
+        isDrawn: luck !== null,
+        word: `📖 ${word.jp} (${word.romaji}) · ${word.en}`,
+        kanji: `✏ 漢字クイズ: ${kanjiOfDay(d).hint} · ${T('/kuma kanji')}`,
+      },
+      friend: {
+        face: faceOf(bear, r), name: `${kanaOf(bear, r)}${tagOf(r)}`, color: bear.color, hearts: heartCells(f.level), level: f.level, progress: progressOf(f),
+        picture: isDesktop ? pictureOf(bear, await read($, mood), r, 150, true) : null,
+      },
+      meter: meterOf(await read($, meter)),
+      meterHint: 'context (fills up as we talk)',
+      animals: ANIMALS.map(a => ({ id: a.id, label: `${a.id === ANIMAL.id ? '▸ ' : ''}${a.icon} ${a.word}` })),
+      friendsTitle: T(`${ANIMAL.icon} Your friends ${got.length}/${BEARS.length}`),
+      friends: shown.map(({ b, i }) => ({
+        id: b.id, index: i, face: b.face, name: nameOf(b), color: b.color, hearts: counts[b.id] ?? 0,
+        // A royal has one form, its own tier, so its call button is enough.
+        here: i !== index ? null : isRoyal(b) ? 0 : r,
+        picture: isDesktop ? pictureOf(b, 'idle', i === index ? r : 0, 40, false) : null,
+        forms: isRoyal(b)
+          ? []
+          : RARE.flatMap((form, n) => (n > 0 && found.includes(`${b.id}:${form.tag}`) ? [{ rare: n, tag: form.tag, label: n === 1 ? '🌸 SR' : '👑 SSR' }] : [])),
+      })),
+      more: got.length > shown.length ? T(`  … and ${got.length - shown.length} more · /kuma bears`) : null,
+      footer: T('/kuma nickname <name> <nickname> · /kuma collection · /kuma badges'),
+    }, {
+      onAnimal: id => void switchAnimal($, animalOf(id)),
+      onCall: (i, rare) => void switchTo($, i, rare),
+    })
+  })
+
+
   let tick = 0
   let hadError = false
   // The newer Claude Code version this one is behind, once the update check found one.
@@ -1381,10 +1786,11 @@ export const register: Register = on => {
     if (!(await verifyStore($))) {
       toast($, '🌲 Your bear progress was edited outside the forest, so it was put back from your last backup ʕ•ᴥ•ʔ', { timeoutMs: 10000 })
     }
-    await syncBackup($)
+    await syncShared($)
     await reseal($)
     await loadLook($)
     await registerCommands($)
+    await refreshMeter($)
     const me = await $.session.id()
     const cwd = await $.session.cwd()
     const pinnedRaw = await $.store.get('pinned')
@@ -1514,6 +1920,12 @@ export const register: Register = on => {
     await registerCommands($)
     const say = (text: string) => ({ text: T(text), isTextDisplayOnly: true as const })
 
+    // /kuma forest: the Forest pane (the welcome sign, your friends and the animals).
+    if (verb === 'forest' || verb === 'mori' || verb === 'pane') {
+      await openForestPane($)
+      return say('🌲 The forest is open beside the chat~ ʕ•ᴥ•ʔ')
+    }
+
     // /kuma animal [bear|dog|cat|bird|rabbit]: what every character looks like. Only the look:
     // the collection, hearts and nicknames stay the same.
     if (verb === 'animal' || verb === 'animals') {
@@ -1521,20 +1933,19 @@ export const register: Register = on => {
       const base = FOREST_DATA.bears.find(b => b.id === bear.id) ?? bear
       if (arg === '') {
         const rows = ANIMALS.map(a =>
-          `  ${a.id === ANIMAL.id ? '▸' : ' '} ${a.icon} ${a.id.padEnd(7)} ${animalize(a, base.face)}  ${animalize(a, base.kana)}   /kuma animal ${a.id}`)
+          `  ${a.id === ANIMAL.id ? '▸' : ' '} ${a.icon} ${a.id.padEnd(7)} ${animalize(a, base.face)}  ${animalize(a, base.kana)}   /mofu animal ${a.id}`)
         return { text: [`🐾 Choose your animal (now ${ANIMAL.icon} ${ANIMAL.word})`, ...rows, '', '  Quick: /mofu cat · /mofu dog · …   Only the look changes: your collection, hearts and nicknames stay.'].join('\n'), isTextDisplayOnly: true as const }
       }
       const animal = findAnimal(arg)
       if (animal === undefined) {
         return { text: `Which animal? ${ANIMALS.map(a => `${a.icon} ${a.id}`).join(' · ')}`, isTextDisplayOnly: true as const }
       }
-      await $.store.set('animal', animal.id)
-      applyAnimal(animal)
-      await registerCommands($)
-      await syncBackup($)
+      await switchAnimal($, animal)
       const now = pick(BEARS, await read($, companion))
       const r = await read($, rarity)
-      return say(`${animal.icon} Everyone in the forest is a ${animal.word} now! ${faceOf(now, r)} ${kanaOf(now, r)}\n   Your command is /kuma now (/mofu always works too) · the context meter fills with ${animal.food.icon} ${animal.food.noun}`)
+      // The shortcut line is not passed through T, which would turn /kuma into /mofu.
+      const shortcut = `   /mofu works for every animal, and /${animal.cmd} is the ${animal.word}s' own shortcut · the context meter fills with ${animal.food.icon} ${animal.food.noun}`
+      return { text: `${T(`${animal.icon} Everyone in the forest is a ${animal.word} now! ${faceOf(now, r)} ${kanaOf(now, r)}`)}\n${shortcut}`, isTextDisplayOnly: true as const }
     }
 
     // /kuma nickname <name> <nickname>: name a character you have (- to remove it).
@@ -1565,16 +1976,16 @@ export const register: Register = on => {
       if (!isGot) return say(`🔒 Meet this one first: only characters you have can get a nickname~ ʕ•ᴥ•ʔ`)
       if (raw === '-' || raw === '') {
         if (raw === '' ) return say(`What should ${nameOf(bear)} be called? /kuma nickname ${arg} <nickname>`)
-        await editStore($, 'nicknames', asNicknames, mine => Object.fromEntries(Object.entries(mine).filter(([id]) => id !== bear.id)))
+        await setNickname($, bear.id, null)
         await loadLook($)
-        await syncBackup($)
+        await syncShared($)
         return say(`🏷 ${bear.face} ${bear.kana} has no nickname now.`)
       }
       const nick = cleanNickname(raw)
       if (nick === '') return say(`That nickname has nothing left after removing special characters. Try letters, numbers or emoji.`)
-      await editStore($, 'nicknames', asNicknames, mine => ({ ...mine, [bear.id]: nick }))
+      await setNickname($, bear.id, nick)
       await loadLook($)
-      await syncBackup($)
+      await syncShared($)
       return say(`🏷 ${bear.face} ${bear.kana} is now called 「${nick}」~ ${nick.length >= NICK_MAX ? '(cut to 16 characters)' : '♪'}`)
     }
 
@@ -1761,7 +2172,7 @@ export const register: Register = on => {
         drawn.rank !== '大吉' ? { date: today, streak: 0 } : { date: today, streak: k.date === yesterday ? k.streak + 1 : 1 })
       if (drawn.rank === '大吉') await award($, 'daikichi')
       if (lucky !== null && lucky.streak >= 3) await award($, 'triple')
-      await syncBackup($)
+      await syncShared($)
       return say(fortuneText(drawn, true))
     }
 
@@ -1773,27 +2184,36 @@ export const register: Register = on => {
     }
 
     if (verb === 'backup' || verb === 'sync') {
-      const failed = await syncBackup($)
-      const files = await backupFiles($)
-      if (files.length === 0) return say('💾 Backup is not available (no home folder found).')
-      const rows: string[] = ['💾 Auto-backup']
-      for (const file of files.filter(f => f.old !== true)) {
-        const error = failed.get(file.path)
+      const failed = await syncShared($)
+      const dirs = await sharedDirs($)
+      if (dirs.length === 0) return say('💾 The shared save is not available (no home folder found).')
+      const me = await replicaOf($)
+      const all = await readAllShared($)
+      const installs = new Set([me, ...all.map(x => x.replica)])
+      const place = await placeOf($)
+      const rows: string[] = [`💾 Shared save: every install of the plugin (terminal, desktop app, other ${place.machine}s) shares it`]
+      for (const { dir, where } of dirs) {
+        const path = `${dir}/${me}.json`
+        const error = failed.get(path)
         if (error !== undefined) {
-          rows.push(`   ✗ ${file.where}: could not write`)
-          if (file.where === ICLOUD_WHERE && error.includes('EPERM')) {
-            rows.push('     macOS blocked it: System Settings › Privacy & Security › Files & Folders,')
-            rows.push('     allow iCloud Drive for your terminal app (e.g. IntelliJ IDEA), then run /kuma backup again')
+          rows.push(`   ✗ ${where}: could not write`)
+          if (where === ICLOUD_WHERE && /EPERM|EACCES/.test(error)) {
+            if (place.platform === 'windows') {
+              rows.push('     Windows refused it: check that iCloud for Windows is running and signed in,')
+              rows.push('     and that the iCloudDrive folder is not set to read-only, then run /kuma backup again')
+            } else {
+              rows.push('     macOS blocked it: System Settings › Privacy & Security › Files & Folders,')
+              rows.push('     allow iCloud Drive for your terminal app (e.g. IntelliJ IDEA), then run /kuma backup again')
+            }
           }
           continue
         }
-        const saved = await readBackup($, file.path).catch(() => null)
-        const total = Object.values(saved?.hearts ?? {}).reduce((sum, n) => sum + n, 0)
-        rows.push(`   ✓ ${file.where}`)
-        rows.push(`     ${file.path}`)
-        rows.push(`     ${total} tasks · ${saved?.badges.length ?? 0} badges · ${saved?.found.length ?? 0} rare bears saved`)
+        rows.push(`   ✓ ${where}`)
+        rows.push(`     ${dir}`)
       }
-      rows.push('   Saved after every task and merged back at every session start. Nothing to do by hand~ ʕ•ᴥ•ʔ')
+      const hearts = Object.values(asCounts(await $.store.get('hearts'))).reduce((sum, n) => sum + n, 0)
+      rows.push(`   ${hearts} task${hearts === 1 ? '' : 's'} · ${asList(await $.store.get('badges')).length} badges · ${asList(await $.store.get('found')).length} rare finds · ${installs.size} install${installs.size === 1 ? '' : 's'} sharing`)
+      rows.push('   Saved after every task and read again at every session start. Nothing to do by hand~ ʕ•ᴥ•ʔ')
       return say(rows.join('\n'))
     }
 
@@ -1835,13 +2255,13 @@ export const register: Register = on => {
           : `✏ Not quite! ${q.k} is read ${answer} · ${q.en}\n   Tomorrow's kanji will be yours~ ${who}`)
       }
 
-      await editStore($, 'hearts', asCounts, c => ({ ...c, [bear.id]: (c[bear.id] ?? 0) + 1 }))
+      await addHeart($, bear.id)
       const f = await loadFriend($, bear)
       await update($, friend, () => f)
-      const solved = await editStore($, 'kanjiSolved', v => (typeof v === 'number' ? v : 0), n => n + 1)
+      const solved = await addKanji($)
       await award($, 'kanji_1')
       if ((solved ?? 0) >= 10) await award($, 'kanji_10')
-      await syncBackup($)
+      await syncShared($)
       return say([
         `⭕ 正解! ${q.k} ${q.hint} = ${answer} · ${q.en}`,
         `   ${who}: "Sugoi! You are so smart~" ♥ +1 (Lv.${f.level} · ${progressOf(f)})`,
@@ -1880,14 +2300,8 @@ export const register: Register = on => {
     }
 
     if (verb === 'random') {
-      await $.store.delete('pinned')
-      for (const file of (await backupFiles($)).filter(f => f.old !== true)) {
-        const saved = await readBackup($, file.path).catch(() => null)
-        if (saved === null) continue
-        const unpinned: Backup = { ...saved, pinned: null, savedAt: await $.clock.now() }
-        delete unpinned.sig
-        await $.fs.write(file.path, JSON.stringify({ ...unpinned, sig: signBackup(unpinned) }, null, 2)).catch(() => undefined)
-      }
+      await setPinned($, null)
+      await syncShared($)
       return say('🎲 Each new session will now get a random bear.')
     }
 
@@ -1903,8 +2317,8 @@ export const register: Register = on => {
       if (!isRoyal(target) && !(await hasMet($, target))) {
         return say(`🔒 You have not met ${nameOf(target)} yet. Meet it in a new session first~ ʕ•ᴥ•ʔ`)
       }
-      await $.store.set('pinned', found)
-      await syncBackup($)
+      await setPinned($, found)
+      await syncShared($)
       const bear = pick(BEARS, found)
       return say(`📌 ${bear.face}  ${nameOf(bear)} will greet you in every new session. (/kuma random to undo)`)
     }
@@ -1970,12 +2384,13 @@ export const register: Register = on => {
     const now = hadError ? 'oops' : 'happy'
     await update($, mood, () => now)
     await update($, activity, () => null)
+    await refreshMeter($)
     const bear = pick(BEARS, await read($, companion))
     const r = await read($, rarity)
 
     // Friendship: every finished task without errors is a heart.
     if (!hadError && startedAt > 0) {
-      const counts = await editStore($, 'hearts', asCounts, c => ({ ...c, [bear.id]: (c[bear.id] ?? 0) + 1 }))
+      const counts = await addHeart($, bear.id)
       if (counts !== null) {
         const before = await read($, friend)
         const tasks = counts[bear.id] ?? 0
@@ -2011,7 +2426,7 @@ export const register: Register = on => {
       toast($, `お疲れさま! ${faceOf(bear, r)}🍵  (${seconds}s)`)
       void notify($, `${bear.face} ${line}`, { title: `${kanaOf(bear, r)} · くまのお茶屋` })
     }
-    await syncBackup($)
+    await syncShared($)
 
     return next(e)
   })
@@ -2133,6 +2548,7 @@ export const register: Register = on => {
   on('session.compact', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) {
+      await refreshMeter($)
       const bear = pick(BEARS, await read($, companion))
       // Straight to $.ui.toast: the line is already in the animal's words.
       $.ui.toast(`${ANIMAL.food.icon} ${bear.face} ${nameOf(bear)}: 「${ANIMAL.food.emptied}」`, { timeoutMs: 6000 })
@@ -2203,13 +2619,15 @@ export const register: Register = on => {
     const why = await read($, waiting)
     const line = why !== null ? waitLine(bear, why) : now === 'working' && doing !== null ? `${doing}…` : pick(pool, hash(`${now}${tick}`))
     const clock = await $.clock.now()
+    // The desktop draws the friend as a picture at the start of the row.
+    const picture = e.surface === 'desktop' ? pictureOf(bear, why !== null ? 'idle' : now, r, 64, true) : null
     const team = (await read($, helpers)).filter(h => h.done === 0 || clock - h.done < REST_MS)
     const shown = team.slice(-MAX_HELPERS_SHOWN)
 
     return (
       <Box flexDirection="column">
-      <Box flexDirection="row" gap={1}>
-        <Text bold color={bear.color}>{faceOf(bear, r)}</Text>
+      <Box flexDirection="row" gap={1} alignItems="center">
+        {picture !== null ? friendPicture($.ui.resolve(e), picture) : <Text bold color={bear.color}>{faceOf(bear, r)}</Text>}
         <Text color={bear.color}>{kanaOf(bear, r)}{tagOf(r)}</Text>
         <Text>
           {heartCells(f.level).map((c, i) => (
@@ -2219,6 +2637,7 @@ export const register: Register = on => {
         <Text dimColor>Lv.{f.level} ({progressOf(f)})</Text>
         <Text italic>「{line}」</Text>
         <Button key="next-bear" label={T('next bear')} onPress={() => void read($, rarity).then(r => randomOwned($, index, r)).then(o => switchTo($, o.index, o.rare))} />
+        <Button key="forest" label="🌲 forest" onPress={() => void openForestPane($)} />
       </Box>
       {shown.map(h => {
         const helper = pick(BEARS, h.bear)

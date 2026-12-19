@@ -4,13 +4,13 @@
     "name": "conan1335"
   },
   "metadata": {
-    "description": "Plugins for Claude Code: themes and companions for the terminal, and later the desktop app"
+    "description": "Plugins for Claude Code, in the terminal and the desktop app"
   },
   "plugins": [
     {
       "name": "mofumofu-no-mori",
-      "source": "./terminal/mofumofu-no-mori",
-      "description": "もふもふの森 Fluffy Forest: a cute Japanese companion plugin for Claude Code in the terminal (bears, dogs, cats, birds or rabbits)"
+      "source": "./plugins/mofumofu-no-mori",
+      "description": "もふもふの森 Fluffy Forest: cute Japanese companions for Claude Code in the terminal and the desktop app (bears, dogs, cats, birds or rabbits)"
     }
   ]
 }

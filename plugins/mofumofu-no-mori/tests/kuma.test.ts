@@ -1,6 +1,20 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Helper } from '../types'
-import { BEARS, type Backup, sealOf, signBackup } from '../hooks/register'
+import { BEARS, type Backup, sealOf, type Shared, signBackup, signShared } from '../hooks/register'
+
+// The shared save: each install writes <its id>.json into these folders.
+const REPLICAS = '/Users/me/.mofumofu-no-mori/replicas/'
+const ICLOUD_REPLICAS = '/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Claude Mofumofu/replicas/'
+// This install's own file in a folder (the only one there unless a test puts others in).
+const ownFile = (files: Record<string, string>, dir: string, replica?: unknown): Shared | undefined => {
+  const key = Object.keys(files).find(k => k.startsWith(dir) && (replica === undefined || k === `${dir}${String(replica)}.json`))
+  return key === undefined ? undefined : (JSON.parse(files[key] ?? '{}') as Shared)
+}
+const isSigned = (shared: Shared | undefined): boolean => {
+  if (shared === undefined) return false
+  const { sig, ...rest } = shared
+  return sig === signShared(rest)
+}
 
 // The royal bears come from the sealed data, so the tests never name them.
 const ROYAL_IDS = BEARS.filter(b => b.tier !== undefined).map(b => b.id)
@@ -53,10 +67,10 @@ test('a session starts with a bear and the commands answer', async ($, on) => {
   expect(mine.text ?? '').toContain('文学くま')
   expect(mine.text ?? '').toContain('Lv.3')
   const names = await run('bears')
-  expect(names.text ?? '').toContain('/kuma poet ')
-  expect(names.text ?? '').toContain('/kuma poet sr')
+  expect(names.text ?? '').toContain('/mofu poet ')
+  expect(names.text ?? '').toContain('/mofu poet sr')
   // Unmet royals are not listed; the session start may have pulled one royal at most.
-  expect(ROYAL_IDS.filter(id => (names.text ?? '').includes(`/kuma ${id} `)).length).toBeLessThanOrEqual(1)
+  expect(ROYAL_IDS.filter(id => (names.text ?? '').includes(`/mofu ${id} `)).length).toBeLessThanOrEqual(1)
   const sakura = await run('poet sr')
   expect(sakura.text ?? '').toContain('桜文学くま SR')
   // Regular bears you have not met are locked too (one of these two may be this session's bear).
@@ -154,17 +168,15 @@ test('progress in the iCloud backup is merged into a fresh store, and saved loca
   expect(stats).toContain('40 tasks')
   const badges = (await ($.command.run({ command: 'kuma', args: 'badges' } as never) as Promise<{ text?: string }>)).text ?? ''
   expect(badges).toContain('初めの一歩 · First Step  ✓')
-  // The local backup holds it now as well, signed.
-  const local = JSON.parse(files['/Users/me/.mofumofu-no-mori/backup.json'] ?? '{}') as Backup
-  expect(local.hearts.miko).toBe(40)
-  expect(local.kanjiSolved).toBe(7)
-  const { sig, ...rest } = local
-  expect(sig).toBe(signBackup(rest))
+  // This install's shared file holds it now, signed, as the base carried over.
+  const local = ownFile(files, REPLICAS)
+  expect(local?.base.hearts.miko).toBe(40)
+  expect(local?.base.kanji).toBe(7)
+  expect(isSigned(local)).toBe(true)
 })
 
 test('a refused iCloud write still saves the local copy and warns once', async ($, on) => {
   const icloud = '/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Claude Mofumofu/mofumofu-no-mori-backup.json'
-  const local = '/Users/me/.mofumofu-no-mori/backup.json'
   const files: Record<string, string> = {
     [icloud]: signed({
       savedAt: 1, hearts: { miko: 40 }, badges: [], met: ['miko'], days: [], found: [], kichi: null, omikuji: null, pinned: null, kanjiSolved: 0,
@@ -178,7 +190,7 @@ test('a refused iCloud write still saves the local copy and warns once', async (
   on('fs.exists', (_, e) => ({ value: e.path in files || e.path.endsWith('CloudDocs') }))
   on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
   on('fs.write', (_, e) => {
-    if (e.path === icloud) throw new Error('EPERM')
+    if (e.path.startsWith(ICLOUD_REPLICAS)) throw new Error('EPERM')
     files[e.path] = e.text
     return { value: undefined }
   })
@@ -194,7 +206,7 @@ test('a refused iCloud write still saves the local copy and warns once', async (
   await $.session.start({ cwd: '/Users/me/project', surface: 'terminal', isInteractive: true })
 
   // The iCloud progress was still read, and the local copy now holds it.
-  expect(JSON.parse(files[local] ?? '{}').hearts?.miko).toBe(40)
+  expect(ownFile(files, REPLICAS)?.base.hearts.miko).toBe(40)
   const backup = (await ($.command.run({ command: 'kuma', args: 'backup' } as never) as Promise<{ text?: string }>)).text ?? ''
   expect(backup).toContain('✗ iCloud Drive')
   expect(backup).toContain('✓ ~/.mofumofu-no-mori')
@@ -376,8 +388,13 @@ const startWithFiles = async (
   on('store.keys', () => ({ value: Object.keys(kept) }))
   mock.session(on)
   mock.env(on, { HOME: '/Users/me' })
-  on('fs.exists', (_, e) => ({ value: e.path in files }))
+  on('fs.exists', (_, e) => ({ value: e.path in files || e.path.endsWith('CloudDocs') }))
   on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  on('fs.list', (_, e) => ({
+    value: Object.keys(files)
+      .filter(k => k.startsWith(`${e.path ?? ''}/`) && !k.slice((e.path ?? '').length + 1).includes('/'))
+      .map(k => ({ name: k.slice((e.path ?? '').length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
+  }))
   on('fs.write', (_, e) => {
     files[e.path] = e.text
     return { value: undefined }
@@ -422,11 +439,10 @@ test('a backup edited by hand is ignored', async ($, on) => {
   const hearts = (kept['hearts'] ?? {}) as Record<string, number>
   expect(hearts.miko ?? 0).toBeLessThan(400)
   expect(kept['kanjiSolved'] ?? 0).toBe(0)
-  // The backup was rewritten with what the store really holds, signed again.
-  const after = JSON.parse(files[LOCAL] ?? '{}') as Backup
-  expect(after.hearts.miko ?? 0).toBeLessThan(400)
-  const { sig, ...rest } = after
-  expect(sig).toBe(signBackup(rest))
+  // The shared file holds what the store really holds, signed.
+  const after = ownFile(files, REPLICAS)
+  expect(after?.base.hearts.miko ?? 0).toBeLessThan(400)
+  expect(isSigned(after)).toBe(true)
 })
 
 test('impossible values in a signed backup are dropped', async ($, on) => {
@@ -476,7 +492,7 @@ test('progress in the kuma-no-mori backup carries over, and the old file is left
   const kept = await startWithFiles($, on, {}, files, toasts)
   expect(((kept['hearts'] ?? {}) as Record<string, number>).ekiin).toBe(37)
   expect(kept['found'] as string[]).toContain('ekiin:SR')
-  expect(JSON.parse(files[LOCAL] ?? '{}').hearts?.ekiin).toBe(37)
+  expect(ownFile(files, REPLICAS)?.base.hearts.ekiin).toBe(37)
   expect(files[OLD_LOCAL]).toBe(oldText)
 })
 
@@ -487,12 +503,12 @@ test('/kuma animal turns every character into the chosen animal, and only the lo
   await run($, 'poet')
 
   const menu = (await run($, 'animal')).text ?? ''
-  for (const id of ['bear', 'dog', 'cat', 'bird', 'rabbit']) expect(menu).toContain(`/kuma animal ${id}`)
+  for (const id of ['bear', 'dog', 'cat', 'bird', 'rabbit']) expect(menu).toContain(`/mofu animal ${id}`)
 
   const cat = (await run($, 'animal neko')).text ?? ''
   expect(cat).toContain('a cat now')
   // The command and the context meter follow the animal.
-  expect(cat).toContain('Your command is /neko now')
+  expect(cat).toContain('/neko is the cats\' own shortcut')
   expect(cat).toContain('🐟 fish')
   expect(cat).toContain('文学ねこ')
   expect(cat).toContain('(=')
@@ -502,17 +518,17 @@ test('/kuma animal turns every character into the chosen animal, and only the lo
   const names = (await run($, 'cats', 'neko')).text ?? ''
   expect(names).toContain('ねこ')
   expect(names).not.toContain('くま')
-  expect(names).toContain('/neko <cat>')
+  expect(names).toContain('/mofu <cat>')
   expect(names).not.toContain('/kuma')
-  expect(((await run($, 'bears', 'mofu')).text ?? '')).toContain('/neko <cat>')
+  expect(((await run($, 'bears', 'mofu')).text ?? '')).toContain('/mofu <cat>')
   // Hearts are the same as before.
   const stats = (await run($, 'stats')).text ?? ''
   expect(stats).toContain('文学ねこ')
-  // The backup keeps the choice, signed.
-  const saved = JSON.parse(files[LOCAL] ?? '{}') as Backup
-  expect(saved.animal).toBe('cat')
-  const { sig, ...rest } = saved
-  expect(sig).toBe(signBackup(rest))
+  // The shared save keeps the choice, stamped and signed.
+  const saved = ownFile(files, REPLICAS)
+  expect(saved?.animal.value).toBe('cat')
+  expect(saved?.animal.at ?? 0).toBeGreaterThan(0)
+  expect(isSigned(saved)).toBe(true)
 
   // The quick way: /mofu <animal>, aliases too; other words still work as before.
   const dog = (await run($, 'dog', 'mofu')).text ?? ''
@@ -539,11 +555,10 @@ test('/kuma nickname names a character you have, everywhere it shows', async ($,
   const now = (await run($, 'poet')).text ?? ''
   expect(now).toContain('「Mochi 🍡」文学くま')
   expect(((await run($, 'nicknames')).text ?? '')).toContain('「Mochi 🍡」')
-  // Kept in the signed backup.
-  const saved = JSON.parse(files[LOCAL] ?? '{}') as Backup
-  expect(saved.nicknames?.poet).toBe('Mochi 🍡')
-  const { sig, ...rest } = saved
-  expect(sig).toBe(signBackup(rest))
+  // Kept in the shared save, signed.
+  const saved = ownFile(files, REPLICAS)
+  expect(saved?.nicknames.poet?.value).toBe('Mochi 🍡')
+  expect(isSigned(saved)).toBe(true)
 
   // Nicknames follow the animal.
   expect(((await run($, 'animal cat')).text ?? '')).toContain('「Mochi 🍡」文学ねこ')
@@ -555,4 +570,114 @@ test('/kuma nickname names a character you have, everywhere it shows', async ($,
   // And removed with -.
   expect(((await run($, 'nickname poet -')).text ?? '')).toContain('no nickname now')
   expect((kept['nicknames'] as Record<string, string>).poet).toBeUndefined()
+})
+
+// ---- Terminal and desktop: two installs, one shared save ----------------------------
+
+const other = (over: Partial<Shared>): string => {
+  const shared: Shared = {
+    v: 2, replica: 'desktop-install', savedAt: 1,
+    base: { hearts: { miko: 5 }, kanji: 0 }, gains: { hearts: {}, kanji: 0 },
+    met: ['miko'], found: [], badges: [], days: [], kichi: null, omikuji: null,
+    pinned: { value: null, at: 0 }, animal: { value: 'bear', at: 0 }, nicknames: {},
+    ...over,
+  }
+  return JSON.stringify({ ...shared, sig: signShared(shared) })
+}
+
+test('two installs share hearts, found characters, the animal and nicknames', async ($, on) => {
+  const toasts: string[] = []
+  // Changed on the desktop an hour before this session's clock.
+  const later = Date.UTC(2026, 11, 18, 3, 0, 0)
+  const files: Record<string, string> = {
+    [LOCAL]: signed({ ...honest, met: ['miko', 'poet'], hearts: { miko: 5, poet: 1 } }),
+    // The desktop app's install earned 3 hearts with miko, found ekiin SR, chose cats and named poet.
+    [`${REPLICAS}desktop-install.json`]: other({
+      gains: { hearts: { miko: 3 }, kanji: 1 },
+      met: ['miko', 'poet', 'ekiin'], found: ['ekiin:SR'],
+      animal: { value: 'cat', at: later }, nicknames: { poet: { value: 'Mochi', at: later } },
+    }),
+  }
+  const kept = await startWithFiles($, on, {}, files, toasts)
+  const hearts = kept['hearts'] as Record<string, number>
+  // The base (5) and the desktop's own 3: nothing counted twice.
+  expect(hearts.miko).toBe(8)
+  expect(kept['kanjiSolved']).toBe(1)
+  expect(kept['found'] as string[]).toContain('ekiin:SR')
+  expect(kept['met'] as string[]).toContain('ekiin')
+  expect(kept['animal']).toBe('cat')
+  expect((kept['nicknames'] as Record<string, string>).poet).toBe('Mochi')
+
+  // This install's own file, signed, under its own name.
+  const mine = ownFile(files, REPLICAS, kept['replica'])
+  expect(isSigned(mine)).toBe(true)
+  expect(mine?.replica).toBe(kept['replica'])
+  expect(mine?.replica).not.toBe('desktop-install')
+
+  // A nickname removed here later stays removed, even though the desktop's file still has it.
+  await run($, 'nickname poet -')
+  expect((kept['nicknames'] as Record<string, string>).poet).toBeUndefined()
+  await run($, 'backup')
+  expect((kept['nicknames'] as Record<string, string>).poet).toBeUndefined()
+  expect(ownFile(files, REPLICAS, kept['replica'])?.nicknames.poet?.value).toBeNull()
+  // And the other install's file is never written by this one.
+  expect(JSON.parse(files[`${REPLICAS}desktop-install.json`] ?? '{}').nicknames.poet.value).toBe('Mochi')
+})
+
+test('a shared file edited by hand is ignored', async ($, on) => {
+  const toasts: string[] = []
+  const forged = JSON.stringify({ ...JSON.parse(other({ gains: { hearts: { miko: 3 }, kanji: 0 } })), gains: { hearts: { miko: 999 }, kanji: 0 } })
+  const files: Record<string, string> = { [LOCAL]: signed(honest), [`${REPLICAS}desktop-install.json`]: forged }
+  const kept = await startWithFiles($, on, {}, files, toasts)
+  expect((kept['hearts'] as Record<string, number>).miko).toBe(5)
+})
+
+// ---- Windows ------------------------------------------------------------------------
+
+test('on Windows: the home folder, iCloud for Windows and the wording fall back', async ($, on) => {
+  const files: Record<string, string> = { 'C:/Users/me/iCloudDrive': '' }
+  const fetched: string[] = []
+  mock.clock(on, { now: Date.UTC(2026, 11, 18, 4, 0, 0) })
+  mock.store(on, { met: ['miko'], hearts: { miko: 2 } })
+  mock.session(on)
+  // No HOME on Windows: USERPROFILE, with backslashes.
+  mock.env(on, { USERPROFILE: 'C:\\Users\\me', TEMP: 'C:\\Users\\me\\AppData\\Local\\Temp' })
+  on('session.info', () => ({ value: { platform: 'windows' } }))
+  // This test runs on macOS, where the engine reads C:/… as a relative path and puts the
+  // working folder in front: compare by the end. On Windows it is the absolute path itself.
+  on('fs.exists', (_, e) => ({ value: Object.keys(files).some(k => e.path.endsWith(k)) }))
+  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  on('fs.write', (_, e) => {
+    files[e.path] = e.text
+    return { value: undefined }
+  })
+  on('fs.list', () => ({ value: [] }))
+  on('http.fetch', (_, e) => {
+    fetched.push(e.url)
+    return { value: { ok: true, status: 200, text: JSON.stringify({ 'dist-tags': { latest: '9.9.9' } }) } }
+  })
+  on('session.version', () => ({ value: { version: '2.1.345', base: '2.1.345' } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.id', () => ({ value: 'abcdef12-session' }))
+  on('session.cwd', () => ({ value: 'C:/Users/me/project' }))
+  on('command.register', () => ({ value: { command: 'kuma' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: 'C:/Users/me/project', surface: 'terminal', isInteractive: true })
+
+  // The shared save goes to the user's folder and to iCloud for Windows, with forward slashes.
+  const written = Object.keys(files)
+  expect(written.some(k => k.includes('C:/Users/me/.mofumofu-no-mori/replicas/'))).toBe(true)
+  expect(written.some(k => k.includes('C:/Users/me/iCloudDrive/Claude Mofumofu/replicas/'))).toBe(true)
+  expect(written.some(k => k.includes('\\'))).toBe(false)
+
+  const backup = (await $.command.run({ command: 'kuma', args: 'backup' } as never) as { text?: string }).text ?? ''
+  expect(backup).toContain('other computers')
+  expect(backup).toContain('this computer only')
+  expect(backup).not.toContain('Mac')
+
+  // No Homebrew on Windows: the update check asks npm and says `claude update`.
+  const update = (await $.command.run({ command: 'kuma', args: 'update' } as never) as { text?: string }).text ?? ''
+  expect(fetched.some(u => u.includes('registry.npmjs.org'))).toBe(true)
+  expect(fetched.some(u => u.includes('formulae.brew.sh'))).toBe(false)
+  expect(update).toContain('claude update')
 })
