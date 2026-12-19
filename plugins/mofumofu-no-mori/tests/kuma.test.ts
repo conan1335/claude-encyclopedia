@@ -681,3 +681,40 @@ test('on Windows: the home folder, iCloud for Windows and the wording fall back'
   expect(fetched.some(u => u.includes('formulae.brew.sh'))).toBe(false)
   expect(update).toContain('claude update')
 })
+
+// The daily pull limit: after 10 new sessions in a day, the last friend comes back with no pull.
+const todayLocal = (): string => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const startWithPulls = async ($: Helper, on: Parameters<Parameters<typeof test>[1]>[1], pulls: unknown) => {
+  const toasts: string[] = []
+  const poet = BEARS.findIndex(b => b.id === 'poet')
+  mock.clock(on, { now: Date.UTC(2026, 11, 18, 4, 0, 0) })
+  mock.store(on, { ...sealed({ met: ['poet', 'miko'], hearts: { poet: 3, miko: 2 } }), last: poet, pulls })
+  mock.session(on)
+  on('session.id', () => ({ value: 'abcdef12-session' }))
+  on('session.cwd', () => ({ value: '/Users/me/project' }))
+  on('command.register', () => ({ value: { command: 'kuma' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.toast', (_, e) => {
+    toasts.push(String((e as { text?: unknown }).text ?? ''))
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/Users/me/project', surface: 'terminal', isInteractive: true })
+  const run = (args: string) => $.command.run({ command: 'kuma', args } as never) as Promise<{ text?: string }>
+  return { toasts, run }
+}
+
+test('after the daily pulls are used up, a new session brings back the last friend', async ($, on) => {
+  const { toasts, run } = await startWithPulls($, on, { date: todayLocal(), count: 10 })
+  expect(toasts.some(t => t.includes('random pulls are used up') && t.includes('文学くま'))).toBe(true)
+  expect(toasts.some(t => t.includes('appeared!'))).toBe(false)
+  expect((await run('collection')).text ?? '').toMatch(/Random pulls today: 10\/10/)
+})
+
+test('the pull count starts again on a new day', async ($, on) => {
+  const { toasts, run } = await startWithPulls($, on, { date: '2000-01-01', count: 10 })
+  expect(toasts.some(t => t.includes('used up'))).toBe(false)
+  expect((await run('collection')).text ?? '').toMatch(/Random pulls today: 1\/10/)
+})

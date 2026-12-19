@@ -1709,6 +1709,24 @@ const randomOwned = async ($: EngineInterface, index: number, rare: number): Pro
   return pick(others, Math.random() * others.length)
 }
 
+// ---- Daily pull limit ---------------------------------------------------------
+// Only the first DAILY_PULLS new sessions of a day roll a random bear and SR/SSR.
+// After that, a new session brings back your last friend, so opening sessions cannot farm rare pulls.
+export const DAILY_PULLS = 10
+type Pulls = { date: string; count: number }
+const asPulls = (v: unknown): Pulls =>
+  v !== null && typeof v === 'object' && typeof (v as Pulls).date === 'string' && Number.isInteger((v as Pulls).count)
+    ? (v as Pulls)
+    : { date: '', count: 0 }
+const pullsToday = async ($: EngineInterface): Promise<number> => {
+  const p = asPulls(await $.store.get('pulls'))
+  return p.date === todayKey(new Date()) ? p.count : 0
+}
+const usePull = async ($: EngineInterface): Promise<void> => {
+  const today = todayKey(new Date())
+  await editStore($, 'pulls', asPulls, p => ({ date: today, count: (p.date === today ? p.count : 0) + 1 }))
+}
+
 // ---- The mod ----------------------------------------------------------------
 
 export const register: Register = on => {
@@ -1822,6 +1840,14 @@ export const register: Register = on => {
     const last = typeof lastRaw === 'number' ? lastRaw : -1
     const hour = new Date().getHours()
     await $.store.delete('companion')
+    // Today's random pulls used up: a new session brings back a friend you already have.
+    const isCapped = (await pullsToday($)) >= DAILY_PULLS
+    const lastBear = last >= 0 ? BEARS[last] : undefined
+    const comeback = !isCapped
+      ? null
+      : lastBear !== undefined
+        ? { index: last, rare: lastBear.tier ?? 0 }
+        : await randomOwned($, -1, -1)
 
     let chosen = -1
     let rare = 0
@@ -1837,6 +1863,8 @@ export const register: Register = on => {
       isNew = true
       if (pinned >= 0) {
         chosen = pinned
+      } else if (comeback !== null && comeback.index >= 0) {
+        chosen = comeback.index
       } else {
         const busy = new Set(
           Object.entries(all)
@@ -1852,11 +1880,16 @@ export const register: Register = on => {
         }
         chosen = pick(pool, Math.random() * pool.length)
       }
-      rare = rollRarity()
-      if (rare > 0 && Math.random() < ROYAL_SHARE) {
-        // A royal bear of this tier steps in.
-        const royals = ROYALS.filter(i => (BEARS[i] as Bear).tier === rare)
-        if (royals.length > 0) chosen = pick(royals, Math.random() * royals.length)
+      if (isCapped) {
+        // No pull: a royal keeps its own tier, everyone else comes in the normal form.
+        rare = chosen >= 0 ? ((BEARS[chosen] as Bear).tier ?? 0) : 0
+      } else {
+        rare = rollRarity()
+        if (rare > 0 && Math.random() < ROYAL_SHARE) {
+          // A royal bear of this tier steps in.
+          const royals = ROYALS.filter(i => (BEARS[i] as Bear).tier === rare)
+          if (royals.length > 0) chosen = pick(royals, Math.random() * royals.length)
+        }
       }
       return { ...all, [me]: { bear: chosen, rarity: rare, cwd, startedAt: now, seen: now } }
     })
@@ -1873,7 +1906,11 @@ export const register: Register = on => {
     const drawn = asDrawn(await $.store.get('omikuji'))
     await update($, fortune, () => (drawn !== null && drawn.date === todayKey(new Date()) ? drawn.rank : null))
 
-    if (isNew && rare > 0) {
+    if (isNew && !isCapped) await usePull($)
+    if (isNew && isCapped) {
+      toast($, `🎲 Today's ${DAILY_PULLS} random pulls are used up, so ${nameOf(bear)} stays with you. New pulls tomorrow~`, { timeoutMs: 8000 })
+    }
+    if (isNew && rare > 0 && !isCapped) {
       const key = `${bear.id}:${pick(RARE, rare).tag}`
       await editStore($, 'found', asList, found => (found.includes(key) ? found : [...found, key]))
       toast($, `✨ ${pick(RARE, rare).tag}! ${kanaOf(bear, rare)} ${faceOf(bear, rare)} appeared! ✨`, { timeoutMs: 8000 })
@@ -2173,6 +2210,7 @@ export const register: Register = on => {
       return say([
         `✨ Rare bear collection: SR ${sr - royalSr}/${regular.length} · SSR ${ssr - royalSsr}/${regular.length}`,
         `   (each new session: SR 🌸 ${(SR_CHANCE * 100).toFixed(1)}% · SSR 👑 ${(SSR_CHANCE * 100).toFixed(1)}%, and half of those pulls bring a royal bear)`,
+        `🎲 Random pulls today: ${await pullsToday($)}/${DAILY_PULLS} (after ${DAILY_PULLS}, new sessions bring back your last friend until tomorrow)`,
         ...rows,
         '',
         `🏰 Royal bears (rare pulls only): ${royalFound}/${royal.length}`,
