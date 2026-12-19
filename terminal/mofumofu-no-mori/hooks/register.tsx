@@ -65,16 +65,164 @@ const openForest = (blob: string): Forest => {
 }
 
 const FOREST_DATA = openForest(FOREST)
-export const BEARS: readonly Bear[] = FOREST_DATA.bears
-const DUOS: readonly Duo[] = FOREST_DATA.duos
-const BEAR_WORDS: Record<string, { spin: readonly string[]; done: readonly string[] }> =
-  Object.fromEntries(BEARS.map(b => [b.id, { spin: b.spin, done: b.done }]))
+
+// ---- Animals ------------------------------------------------------------------
+// The characters are written as bears; /kuma animal turns all of them into another animal.
+// Only the look changes (face, name, wording): the collection, hearts and nicknames stay.
+
+export type AnimalId = 'bear' | 'dog' | 'cat' | 'bird' | 'rabbit'
+type Animal = {
+  id: AnimalId
+  icon: string
+  kana: string
+  en: string
+  word: string
+  words: string
+  open: string
+  close: string
+  mouth: string
+  aliases: readonly string[]
+  // Its own slash command (/mofu always works too).
+  cmd: string
+  // What fills its context meter in the status line, and what it says when the context is compacted.
+  food: { icon: string; noun: string; holder: string; emptied: string }
+  extra?: ReadonlyArray<readonly [RegExp, string]>
+}
+export const ANIMALS: readonly Animal[] = [
+  {
+    id: 'bear', icon: '🐻', kana: 'くま', en: 'Kuma', word: 'bear', words: 'bears', open: 'ʕ', close: 'ʔ', mouth: 'ᴥ', aliases: ['kuma', 'bears'], cmd: 'kuma',
+    food: { icon: '🍯', noun: 'honey', holder: 'honey jar', emptied: 'Shared the honey with everyone~ the jar is empty again' },
+  },
+  {
+    id: 'dog', icon: '🐶', kana: 'いぬ', en: 'Inu', word: 'dog', words: 'dogs', open: 'U', close: 'U', mouth: 'ᴥ', aliases: ['inu', 'dogs', 'puppy', 'wanko'], cmd: 'inu',
+    food: { icon: '🦴', noun: 'bones', holder: 'bone bowl', emptied: 'Buried all the bones in the garden~ the bowl is empty again' },
+  },
+  {
+    id: 'cat', icon: '🐱', kana: 'ねこ', en: 'Neko', word: 'cat', words: 'cats', open: '(=', close: '=)', mouth: 'ω', aliases: ['neko', 'cats', 'kitty', 'nyanko'], cmd: 'neko',
+    food: { icon: '🐟', noun: 'fish', holder: 'fish plate', emptied: 'Ate every last fish~ the plate is clean again' },
+  },
+  {
+    id: 'bird', icon: '🐦', kana: 'とり', en: 'Tori', word: 'bird', words: 'birds', open: '(', close: ')', mouth: 'ө', aliases: ['tori', 'birds', 'piyo'], cmd: 'tori',
+    food: { icon: '🌾', noun: 'seeds', holder: 'seed feeder', emptied: 'Pecked up all the seeds~ the feeder is empty again' },
+    extra: [[/\bpaws\b/g, 'wings'], [/\bpaw\b/g, 'wing'], [/🐾/g, '🪶']],
+  },
+  {
+    id: 'rabbit', icon: '🐰', kana: 'うさぎ', en: 'Usagi', word: 'rabbit', words: 'rabbits', open: '૮', close: 'ა', mouth: 'ㅅ', aliases: ['usagi', 'rabbits', 'bunny', 'usa'], cmd: 'usagi',
+    food: { icon: '🥕', noun: 'carrots', holder: 'carrot basket', emptied: 'Munched all the carrots~ the basket is empty again' },
+  },
+]
+// The command that always works, whatever the animal, and every name the plugin answers to.
+const COMMON_CMD = 'mofu'
+const animalOf = (id: unknown): Animal => ANIMALS.find(a => a.id === id) ?? (ANIMALS[0] as Animal)
+const findAnimal = (word: string): Animal | undefined => ANIMALS.find(a => a.id === word || a.aliases.includes(word))
+
+// Bear wording in any text, turned into the animal's: its face, name, command and food.
+// "/kuma bears" becomes "/neko cats" (both are answered); the "Claude Kuma" folder name stays.
+const animalize = (animal: Animal, text: string): string => {
+  if (animal.id === 'bear') return text
+  const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1)
+  let out = text
+    .replace(/\/kuma\b/g, `/${animal.cmd}`)
+    .replace(/🍯/g, animal.food.icon)
+    .replace(/honey jar/g, animal.food.holder)
+    .replace(/\bhoney\b/g, animal.food.noun)
+    .replace(/ʕ/g, animal.open)
+    .replace(/ʔ/g, animal.close)
+    .replace(/ᴥ/g, animal.mouth)
+    .replace(/くま/g, animal.kana)
+    .replace(/(?<!Claude )Kuma/g, animal.en)
+    .replace(/🐻/g, animal.icon)
+    .replace(/\bbears\b/g, animal.words)
+    .replace(/\bbear\b/g, animal.word)
+    .replace(/\bBears\b/g, cap(animal.words))
+    .replace(/\bBear\b/g, cap(animal.word))
+  for (const [from, to] of animal.extra ?? []) out = out.replace(from, to)
+  return out
+}
+
+let ANIMAL: Animal = animalOf('bear')
+// Text shown to the person, in the chosen animal's words.
+const T = (text: string): string => animalize(ANIMAL, text)
+
+type View = {
+  bears: Bear[]
+  duos: Duo[]
+}
+const viewOf = (animal: Animal): View =>
+  animal.id === 'bear'
+    ? { bears: FOREST_DATA.bears, duos: FOREST_DATA.duos }
+    : (() => {
+        // An array, not an object: the wording swap would rename a key such as "bears".
+        const [bears, duos] = JSON.parse(animalize(animal, JSON.stringify([FOREST_DATA.bears, FOREST_DATA.duos]))) as [Bear[], Duo[]]
+        return { bears, duos }
+      })()
+
+export let BEARS: readonly Bear[] = FOREST_DATA.bears
+let DUOS: readonly Duo[] = FOREST_DATA.duos
+let BEAR_WORDS: Record<string, { spin: readonly string[]; done: readonly string[] }> = {}
+let BEAR_VERBS: Record<string, Partial<Record<ActKind, string>>> = {}
+const applyAnimal = (animal: Animal): void => {
+  const view = viewOf(animal)
+  ANIMAL = animal
+  BEARS = view.bears
+  DUOS = view.duos
+  BEAR_WORDS = Object.fromEntries(BEARS.map(b => [b.id, { spin: b.spin, done: b.done }]))
+  BEAR_VERBS = Object.fromEntries(BEARS.filter(b => b.verbs !== undefined).map(b => [b.id, b.verbs ?? {}]))
+}
+applyAnimal(ANIMAL)
+
+// ---- Nicknames ------------------------------------------------------------------
+// A name you give a character you have, shown with it everywhere: 「Mochi」忍者くま.
+
+const NICK_MAX = 16
+let NICKNAMES: Record<string, string> = {}
+const asNicknames = (v: unknown): Record<string, string> => {
+  const out: Record<string, string> = {}
+  if (v === null || typeof v !== 'object') return out
+  for (const [id, name] of Object.entries(v as Record<string, unknown>)) {
+    const clean = typeof name === 'string' ? cleanNickname(name) : ''
+    if (clean !== '' && FOREST_DATA.bears.some(b => b.id === id)) out[id] = clean
+  }
+  return out
+}
+// Letters, digits, spaces, emoji: no control characters, colour codes or brackets that would
+// break a line; at most 16 characters.
+const cleanNickname = (name: string): string =>
+  [...name.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/[\p{C}「」<>]/gu, '').replace(/\s+/g, ' ').trim()].slice(0, NICK_MAX).join('').trim()
+const nameOf = (bear: Bear): string => {
+  const nick = NICKNAMES[bear.id]
+  return nick !== undefined ? `「${nick}」${nameOf(bear)}` : bear.kana
+}
+
+// The animal and the nicknames are kept in the store; every session reads them again at its
+// start, before each /kuma command and on its heartbeat, so a change shows in all sessions.
+const loadLook = async ($: EngineInterface): Promise<void> => {
+  const animal = animalOf(await $.store.get('animal'))
+  if (animal.id !== ANIMAL.id) applyAnimal(animal)
+  NICKNAMES = asNicknames(await $.store.get('nicknames'))
+}
+// /mofu always; the animal's own command (/kuma, /inu, /neko, /tori, /usagi) next to it,
+// swapped when the animal changes.
+const COMMAND_NAMES = [COMMON_CMD, ...ANIMALS.map(a => a.cmd)] as const
+const commandHelp = (name: string): string =>
+  T(`${ANIMAL.icon} Forest friends: /${name} (your friends & levels) · bears · next · <name> · animal · nickname · kanji · update · omikuji · word · holiday · badges · sessions · stats · collection · pin · random`)
+let animalCommand: { name: string; dispose: () => Promise<void> } | null = null
+const registerCommands = async ($: EngineInterface): Promise<void> => {
+  if (animalCommand?.name === ANIMAL.cmd) return
+  const before = animalCommand
+  const made = await $.command.register({ name: ANIMAL.cmd, description: commandHelp(ANIMAL.cmd) })
+  animalCommand = { name: ANIMAL.cmd, dispose: made.dispose }
+  await $.command.register({ name: COMMON_CMD, description: commandHelp(COMMON_CMD) })
+  if (before !== null) await before.dispose().catch(() => undefined)
+}
+
+const toast = ($: EngineInterface, text: string, options?: { timeoutMs?: number }) => $.ui.toast(T(text), options)
+const notify = ($: EngineInterface, text: string, options: { title: string }) => $.ui.notify(T(text), { ...options, title: T(options.title) })
+
 const BEAR_ARGS: Record<string, string> =
   Object.fromEntries(BEARS.flatMap(b => [b.id, ...(b.aliases ?? [])].map(word => [word, b.id])))
 // The name /kuma shows for each bear, where it differs from the bear's id.
 const CMD_NAME: Record<string, string> = Object.fromEntries(BEARS.filter(b => b.cmd !== undefined).map(b => [b.id, b.cmd as string]))
-const BEAR_VERBS: Record<string, Partial<Record<ActKind, string>>> =
-  Object.fromEntries(BEARS.filter(b => b.verbs !== undefined).map(b => [b.id, b.verbs ?? {}]))
 const isFavored = (bear: Bear, hour: number): boolean =>
   bear.favor !== undefined &&
   (bear.favor.from <= bear.favor.to ? hour >= bear.favor.from && hour < bear.favor.to : hour >= bear.favor.from || hour < bear.favor.to)
@@ -90,15 +238,15 @@ const DONE = ['Steeped', 'Folded', 'Brewed', 'Blossomed', 'Napped', 'Stitched', 
 
 // ---- State this session's drawings read ------------------------------------
 
-const companion = atom({ plugin: 'kuma-no-mori', key: 'companion' } as const, 0)
-const mood = atom({ plugin: 'kuma-no-mori', key: 'mood' } as const, 'idle' as Mood)
-const rarity = atom({ plugin: 'kuma-no-mori', key: 'rarity' } as const, 0)
-const fortune = atom({ plugin: 'kuma-no-mori', key: 'fortune' } as const, null as string | null)
-const partner = atom({ plugin: 'kuma-no-mori', key: 'partner' } as const, -1)
-const friend = atom({ plugin: 'kuma-no-mori', key: 'friend' } as const, { tasks: 0, level: 1 } as Friend)
-const activity = atom({ plugin: 'kuma-no-mori', key: 'activity' } as const, null as string | null)
-const helpers = atom({ plugin: 'kuma-no-mori', key: 'helpers' } as const, [] as Helper[])
-const waiting = atom({ plugin: 'kuma-no-mori', key: 'waiting' } as const, null as string | null)
+const companion = atom({ plugin: 'mofumofu-no-mori', key: 'companion' } as const, 0)
+const mood = atom({ plugin: 'mofumofu-no-mori', key: 'mood' } as const, 'idle' as Mood)
+const rarity = atom({ plugin: 'mofumofu-no-mori', key: 'rarity' } as const, 0)
+const fortune = atom({ plugin: 'mofumofu-no-mori', key: 'fortune' } as const, null as string | null)
+const partner = atom({ plugin: 'mofumofu-no-mori', key: 'partner' } as const, -1)
+const friend = atom({ plugin: 'mofumofu-no-mori', key: 'friend' } as const, { tasks: 0, level: 1 } as Friend)
+const activity = atom({ plugin: 'mofumofu-no-mori', key: 'activity' } as const, null as string | null)
+const helpers = atom({ plugin: 'mofumofu-no-mori', key: 'helpers' } as const, [] as Helper[])
+const waiting = atom({ plugin: 'mofumofu-no-mori', key: 'waiting' } as const, null as string | null)
 
 // ---- Small helpers ----------------------------------------------------------
 
@@ -145,7 +293,11 @@ const rollRarity = (): number => {
   return r < SSR_CHANCE ? 2 : r < SSR_CHANCE + SR_CHANCE ? 1 : 0
 }
 const faceOf = (bear: Bear, r: number): string => (isRoyal(bear) ? bear.face : pick(RARE, r).wrap(bear.face))
-const kanaOf = (bear: Bear, r: number): string => (isRoyal(bear) ? bear.kana : `${pick(RARE, r).kana}${bear.kana}`)
+const kanaOf = (bear: Bear, r: number): string => {
+  const kana = isRoyal(bear) ? bear.kana : `${pick(RARE, r).kana}${bear.kana}`
+  const nick = NICKNAMES[bear.id]
+  return nick !== undefined ? `「${nick}」${kana}` : kana
+}
 const tagOf = (r: number): string => (r > 0 ? ` ${pick(RARE, r).tag}` : '')
 
 // ---- Time of day and seasons ------------------------------------------------
@@ -263,6 +415,7 @@ const asList = (value: unknown): string[] => (Array.isArray(value) ? (value as s
 // Backups carry a signature the same way, and one that does not match is ignored.
 // The files are on your own Mac, so this stops casual editing, not someone who reads this code.
 
+// The salt keeps its first wording, so progress sealed and backups signed before the rename stay valid.
 const SEAL_SALT = 'kuma-no-mori · 🐻🌲 · the forest remembers'
 const cyrb53 = (text: string, seed: number): number => {
   let h1 = 0xdeadbeef ^ seed
@@ -773,8 +926,8 @@ const addHelper = async ($: EngineInterface, agentId: string, task: string): Pro
   ])
   const duo = index !== main ? duoOf(mainBear, bear) : undefined
   const words = duo !== undefined ? `${duo.title} · 「${duo.lines[bear.id] ?? ''}」` : '「Leave it to me~」'
-  const who = index === main ? `a shadow clone of ${bear.kana}` : bear.kana
-  $.ui.toast(`🤝 ${mainBear.kana} calls in ${who} ${bear.face} for "${clip(task, 40)}" ${words}`, { timeoutMs: 8000 })
+  const who = index === main ? `a shadow clone of ${nameOf(bear)}` : nameOf(bear)
+  toast($, `🤝 ${nameOf(mainBear)} calls in ${who} ${bear.face} for "${clip(task, 40)}" ${words}`, { timeoutMs: 8000 })
   if (duo !== undefined) await award($, 'duo')
 }
 
@@ -792,9 +945,9 @@ const finishHelper = async ($: EngineInterface, agentId: string, ok: boolean): P
   if (ok && helper.bear !== (await read($, companion))) {
     await editStore($, 'hearts', asCounts, c => ({ ...c, [bear.id]: (c[bear.id] ?? 0) + 1 }))
   }
-  $.ui.toast(ok
-    ? `🍵 ${bear.face} ${bear.kana} finished "${helper.task}" and is having tea ♥+1`
-    : `💦 ${bear.face} ${bear.kana} could not finish "${helper.task}"…`, { timeoutMs: 6000 })
+  toast($, ok
+    ? `🍵 ${bear.face} ${nameOf(bear)} finished "${helper.task}" and is having tea ♥+1`
+    : `💦 ${bear.face} ${nameOf(bear)} could not finish "${helper.task}"…`, { timeoutMs: 6000 })
 }
 
 const pruneHelpers = async ($: EngineInterface): Promise<void> => {
@@ -809,16 +962,17 @@ const pruneHelpers = async ($: EngineInterface): Promise<void> => {
 
 const WAIT_NOTIFY_MS = 30 * 1000
 
-// ---- Context meter: the honey jar -------------------------------------------
+// ---- Context meter: the honey jar (and the other animals' food) ------------------
 
-// 🍯▰▰▰▱▱ 58% — the GSD status line's scale and colours: green below 50%, yellow from 50%,
-// orange from 65%, red from 80%; segments are counted down (floor), as GSD counts its bar.
+// 🍯▰▰▰▱▱ 58% for bears, 🦴 for dogs, 🐟 for cats, 🌾 for birds, 🥕 for rabbits. The GSD
+// status line's scale and colours: green below 50%, yellow from 50%, orange from 65%, red from
+// 80%; segments are counted down (floor), as GSD counts its bar.
 const honeyJar = (percent: number | undefined): string => {
   const p = Math.max(0, Math.min(100, Math.round(percent ?? 0)))
   const filled = Math.min(5, Math.floor(p / 20))
   const color = p >= 80 ? '\x1b[31m' : p >= 65 ? '\x1b[38;5;208m' : p >= 50 ? '\x1b[33m' : '\x1b[32m'
   const note = p >= 80 ? ' almost full!' : ''
-  return `🍯${color}${'▰'.repeat(filled)}${'▱'.repeat(5 - filled)} ${p}%${note}\x1b[0m`
+  return `${ANIMAL.food.icon}${color}${'▰'.repeat(filled)}${'▱'.repeat(5 - filled)} ${p}%${note}\x1b[0m`
 }
 
 // GSD writes its context figure for this session to $TMPDIR/claude-ctx-<session>.json (used_pct).
@@ -848,7 +1002,7 @@ const waitLine = (bear: Bear, why: string): string =>
   why === 'permission prompt'
     ? `🙋 May I? Please check the permission prompt~`
     : why === 'input needed'
-      ? `❓ Your turn~ ${bear.kana} is waiting for your answer`
+      ? `❓ Your turn~ ${nameOf(bear)} is waiting for your answer`
       : `👀 Waiting for you (${why})`
 
 // ---- Claude Code update check -----------------------------------------------
@@ -958,7 +1112,7 @@ const award = async ($: EngineInterface, id: string): Promise<void> => {
     return isNew ? [...have, id] : have
   })
   if (isNew) {
-    $.ui.toast(`🏆 実績解除! ${badge.icon} ${badge.jp} · ${badge.en}`, { timeoutMs: 8000 })
+    toast($, `🏆 実績解除! ${badge.icon} ${badge.jp} · ${badge.en}`, { timeoutMs: 8000 })
   }
 }
 
@@ -1014,26 +1168,40 @@ export type Backup = {
   omikuji: Drawn | null
   pinned: number | null
   kanjiSolved: number
+  // The look: the chosen animal and the nicknames (left out while they are the defaults).
+  animal?: AnimalId
+  nicknames?: Record<string, string>
   sig?: string
 }
 
-export const signBackup = (b: Backup): string =>
-  digest(`backup:${canonical(b)}|${JSON.stringify([b.savedAt, b.kichi, b.omikuji, b.pinned])}`)
+// The animal and nicknames are signed only when there are any, so a backup from before
+// they existed keeps its signature.
+export const signBackup = (b: Backup): string => {
+  const nicks = Object.entries(b.nicknames ?? {}).sort(([x], [y]) => (x < y ? -1 : 1))
+  const look = (b.animal !== undefined && b.animal !== 'bear') || nicks.length > 0 ? `|${JSON.stringify([b.animal ?? 'bear', nicks])}` : ''
+  return digest(`backup:${canonical(b)}|${JSON.stringify([b.savedAt, b.kichi, b.omikuji, b.pinned])}${look}`)
+}
 
-const LOCAL_WHERE = '~/.kuma-no-mori (this Mac only)'
-const ICLOUD_WHERE = 'iCloud Drive › Claude Kuma'
+const LOCAL_WHERE = '~/.mofumofu-no-mori (this Mac only)'
+const ICLOUD_WHERE = 'iCloud Drive › Claude Mofumofu'
+const OLD_WHERE = 'the kuma-no-mori backup (before the rename)'
 
 // Where the backup lives: iCloud Drive when this Mac has it, and always a local copy as well,
 // so a refused iCloud write (macOS privacy settings, or iCloud busy syncing) never loses progress.
-const backupFiles = async ($: EngineInterface): Promise<{ path: string; where: string }[]> => {
+// The backups from when the plugin was called kuma-no-mori are read (never written), so that
+// progress carries over to mofumofu-no-mori.
+type BackupFile = { path: string; where: string; old?: boolean }
+const backupFiles = async ($: EngineInterface): Promise<BackupFile[]> => {
   const home = await $.env.get('HOME')
   if (home === undefined || home === '') return []
-  const files: { path: string; where: string }[] = []
+  const files: BackupFile[] = []
   const icloud = `${home}/Library/Mobile Documents/com~apple~CloudDocs`
   if (await $.fs.exists(icloud).catch(() => false)) {
-    files.push({ path: `${icloud}/Claude Kuma/kuma-no-mori-backup.json`, where: ICLOUD_WHERE })
+    files.push({ path: `${icloud}/Claude Mofumofu/mofumofu-no-mori-backup.json`, where: ICLOUD_WHERE })
+    files.push({ path: `${icloud}/Claude Kuma/kuma-no-mori-backup.json`, where: OLD_WHERE, old: true })
   }
-  files.push({ path: `${home}/.kuma-no-mori/backup.json`, where: LOCAL_WHERE })
+  files.push({ path: `${home}/.mofumofu-no-mori/backup.json`, where: LOCAL_WHERE })
+  files.push({ path: `${home}/.kuma-no-mori/backup.json`, where: OLD_WHERE, old: true })
   return files
 }
 
@@ -1061,6 +1229,8 @@ const readBackup = async ($: EngineInterface, path: string): Promise<Backup | nu
       omikuji: asDrawn(raw.omikuji),
       pinned: typeof raw.pinned === 'number' ? raw.pinned : null,
       kanjiSolved: typeof raw.kanjiSolved === 'number' ? raw.kanjiSolved : 0,
+      ...(raw.animal !== undefined ? { animal: animalOf(raw.animal).id } : {}),
+      ...(raw.nicknames !== undefined ? { nicknames: asNicknames(raw.nicknames) } : {}),
     }
     // A backup without a matching signature was edited by hand (or is not ours): ignore it.
     if (typeof raw.sig !== 'string' || raw.sig !== signBackup(backup)) return null
@@ -1094,9 +1264,14 @@ const syncBackup = async ($: EngineInterface): Promise<Map<string, string>> => {
       await editStore($, 'kichi', asKichi, mine => later(mine, saved.kichi))
       await editStore($, 'omikuji', asDrawn, mine => later(mine, saved.omikuji))
       await editStore($, 'kanjiSolved', v => (typeof v === 'number' ? v : 0), mine => Math.max(mine, saved.kanjiSolved))
-      if (typeof (await $.store.get('pinned')) !== 'number' && saved.pinned !== null && saved.savedAt > 0) {
+      // A pin comes back only from the current backups: /kuma random never rewrites the old ones.
+      if (file.old !== true && typeof (await $.store.get('pinned')) !== 'number' && saved.pinned !== null && saved.savedAt > 0) {
         await $.store.set('pinned', saved.pinned)
       }
+      // The look comes from a backup only into a store that has none yet (a new Mac, a
+      // reinstall): after that the store decides, so a removed nickname stays removed.
+      if (saved.nicknames !== undefined && (await $.store.get('nicknames')) === undefined) await $.store.set('nicknames', saved.nicknames)
+      if (saved.animal !== undefined && (await $.store.get('animal')) === undefined) await $.store.set('animal', saved.animal)
     }
     const hearts = asCounts(await $.store.get('hearts'))
     const badges = asList(await $.store.get('badges'))
@@ -1108,6 +1283,8 @@ const syncBackup = async ($: EngineInterface): Promise<Map<string, string>> => {
     const pinnedRaw = await $.store.get('pinned')
     const pinned = typeof pinnedRaw === 'number' ? pinnedRaw : null
     const solvedRaw = await $.store.get('kanjiSolved')
+    const animal = animalOf(await $.store.get('animal')).id
+    const nicknames = asNicknames(await $.store.get('nicknames'))
 
     const backup: Backup = {
       savedAt: await $.clock.now(),
@@ -1120,9 +1297,11 @@ const syncBackup = async ($: EngineInterface): Promise<Map<string, string>> => {
       omikuji: omikuji ?? null,
       pinned,
       kanjiSolved: typeof solvedRaw === 'number' ? solvedRaw : 0,
+      ...(animal !== 'bear' ? { animal } : {}),
+      ...(Object.keys(nicknames).length > 0 ? { nicknames } : {}),
     }
     const text = JSON.stringify({ ...backup, sig: signBackup(backup) }, null, 2)
-    for (const file of files) {
+    for (const file of files.filter(f => f.old !== true)) {
       try {
         await $.fs.write(file.path, text)
         warned.delete(file.path)
@@ -1130,13 +1309,13 @@ const syncBackup = async ($: EngineInterface): Promise<Map<string, string>> => {
         failed.set(file.path, String(error))
         if (!warned.has(file.path)) {
           warned.add(file.path)
-          const more = file.where === ICLOUD_WHERE ? ' (the local copy in ~/.kuma-no-mori is still saved)' : ''
-          $.ui.log(`kuma-no-mori: could not write the backup to ${file.where}${more}: ${String(error)}`)
+          const more = file.where === ICLOUD_WHERE ? ' (the local copy in ~/.mofumofu-no-mori is still saved)' : ''
+          $.ui.log(`mofumofu-no-mori: could not write the backup to ${file.where}${more}: ${String(error)}`)
         }
       }
     }
   } catch (error) {
-    $.ui.log(`kuma-no-mori backup skipped: ${String(error)}`)
+    $.ui.log(`mofumofu-no-mori backup skipped: ${String(error)}`)
   }
   return failed
 }
@@ -1195,15 +1374,13 @@ export const register: Register = on => {
   let startedAt = 0
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({
-      name: 'kuma',
-      description: 'Bears: /kuma (your bears & levels) · bears · next · <bear> · kanji · update · omikuji · word · holiday · badges · sessions · stats · collection · pin <bear> · random',
-    })
     if (!(await verifyStore($))) {
-      $.ui.toast('🌲 Your bear progress was edited outside the forest, so it was put back from your last backup ʕ•ᴥ•ʔ', { timeoutMs: 10000 })
+      toast($, '🌲 Your bear progress was edited outside the forest, so it was put back from your last backup ʕ•ᴥ•ʔ', { timeoutMs: 10000 })
     }
     await syncBackup($)
     await reseal($)
+    await loadLook($)
+    await registerCommands($)
     const me = await $.session.id()
     const cwd = await $.session.cwd()
     const pinnedRaw = await $.store.get('pinned')
@@ -1266,7 +1443,7 @@ export const register: Register = on => {
     if (isNew && rare > 0) {
       const key = `${bear.id}:${pick(RARE, rare).tag}`
       await editStore($, 'found', asList, found => (found.includes(key) ? found : [...found, key]))
-      $.ui.toast(`✨ ${pick(RARE, rare).tag}! ${kanaOf(bear, rare)} ${faceOf(bear, rare)} appeared! ✨`, { timeoutMs: 8000 })
+      toast($, `✨ ${pick(RARE, rare).tag}! ${kanaOf(bear, rare)} ${faceOf(bear, rare)} appeared! ✨`, { timeoutMs: 8000 })
       await award($, rare === 2 ? 'first_ssr' : 'first_sr')
     }
     await meet($, bear)
@@ -1282,7 +1459,7 @@ export const register: Register = on => {
         const duo = duoOf(pick(BEARS, mine), pick(BEARS, found))
         if (duo !== undefined) {
           const other = pick(BEARS, found)
-          $.ui.toast(`${duo.title} · ${other.face} ${other.kana}: 「${duo.lines[other.id] ?? ''}」`, { timeoutMs: 8000 })
+          toast($, `${duo.title} · ${other.face} ${nameOf(other)}: 「${duo.lines[other.id] ?? ''}」`, { timeoutMs: 8000 })
           await award($, 'duo')
         }
       }
@@ -1292,17 +1469,18 @@ export const register: Register = on => {
     // Claude Code update: checked in the background, at most every 6 hours.
     void checkUpdate($).then(result => {
       if (noteUpdate(result) && result.check !== null) {
-        $.ui.toast(`🆙 Claude Code ${result.check.latest} is out (you have ${result.current}) · run: ${result.check.how}`, { timeoutMs: 12000 })
+        toast($, `🆙 Claude Code ${result.check.latest} is out (you have ${result.current}) · run: ${result.check.how}`, { timeoutMs: 12000 })
       }
     }).catch(() => undefined)
 
     // Check in every minute so other sessions can list this one.
     $.clock.every(HEARTBEAT_MS, () => {
+      void loadLook($).then(() => registerCommands($)).catch(() => undefined)
       void setMine($, me, {}).then(all => checkPartner(all, false))
       void pruneHelpers($).catch(() => undefined)
       void checkUpdate($).then(result => {
         if (noteUpdate(result) && result.check !== null) {
-          $.ui.toast(`🆙 Claude Code ${result.check.latest} is out (you have ${result.current}) · run: ${result.check.how}`, { timeoutMs: 12000 })
+          toast($, `🆙 Claude Code ${result.check.latest} is out (you have ${result.current}) · run: ${result.check.how}`, { timeoutMs: 12000 })
         }
       }).catch(() => undefined)
     })
@@ -1319,10 +1497,77 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  on('command.run', { command: 'kuma' }, async ($, e) => {
+  // One answer for every name: /mofu, and each animal's own command.
+  for (const name of COMMAND_NAMES) on('command.run', { command: name }, async ($, e) => {
     const [verb = '', arg = ''] = e.args.trim().toLowerCase().split(/\s+/)
     const me = await $.session.id()
-    const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
+    await loadLook($)
+    await registerCommands($)
+    const say = (text: string) => ({ text: T(text), isTextDisplayOnly: true as const })
+
+    // /kuma animal [bear|dog|cat|bird|rabbit]: what every character looks like. Only the look:
+    // the collection, hearts and nicknames stay the same.
+    if (verb === 'animal' || verb === 'animals') {
+      const bear = pick(BEARS, await read($, companion))
+      const base = FOREST_DATA.bears.find(b => b.id === bear.id) ?? bear
+      if (arg === '') {
+        const rows = ANIMALS.map(a =>
+          `  ${a.id === ANIMAL.id ? '▸' : ' '} ${a.icon} ${a.id.padEnd(7)} ${animalize(a, base.face)}  ${animalize(a, base.kana)}   /kuma animal ${a.id}`)
+        return { text: [`🐾 Choose your animal (now ${ANIMAL.icon} ${ANIMAL.word})`, ...rows, '', '  Only the look changes: your collection, hearts and nicknames stay.'].join('\n'), isTextDisplayOnly: true as const }
+      }
+      const animal = findAnimal(arg)
+      if (animal === undefined) {
+        return { text: `Which animal? ${ANIMALS.map(a => `${a.icon} ${a.id}`).join(' · ')}`, isTextDisplayOnly: true as const }
+      }
+      await $.store.set('animal', animal.id)
+      applyAnimal(animal)
+      await registerCommands($)
+      await syncBackup($)
+      const now = pick(BEARS, await read($, companion))
+      const r = await read($, rarity)
+      return say(`${animal.icon} Everyone in the forest is a ${animal.word} now! ${faceOf(now, r)} ${kanaOf(now, r)}\n   Your command is /kuma now (/mofu always works too) · the context meter fills with ${animal.food.icon} ${animal.food.noun}`)
+    }
+
+    // /kuma nickname <name> <nickname>: name a character you have (- to remove it).
+    // /kuma nicknames: the names you gave.
+    if (verb === 'nickname' || verb === 'nick' || verb === 'nicknames') {
+      const raw = e.args.trim().split(/\s+/).slice(2).join(' ')
+      const counts = asCounts(await $.store.get('hearts'))
+      const met = asList(await $.store.get('met'))
+      const found = asList(await $.store.get('found'))
+      if (verb === 'nicknames' || arg === '') {
+        const rows = Object.entries(NICKNAMES).map(([id, nick]) => {
+          const bear = BEARS.find(b => b.id === id) as Bear
+          return `  🏷 「${nick}」  ${bear.face}  ${bear.kana}`
+        })
+        return say([
+          `🏷 Nicknames ${rows.length > 0 ? `(${rows.length})` : ''}`,
+          ...(rows.length > 0 ? rows : ['  none yet']),
+          '',
+          '  /kuma nickname <name> <nickname> · give one   /kuma nickname <name> - · remove it',
+        ].join('\n'))
+      }
+      const index = findBear(arg)
+      if (index < 0) return say(`There is no "${arg}" in the forest. See the names with /kuma bears`)
+      const bear = pick(BEARS, index)
+      const isGot = isRoyal(bear)
+        ? found.some(k => k.startsWith(`${bear.id}:`))
+        : met.includes(bear.id) || (counts[bear.id] ?? 0) > 0
+      if (!isGot) return say(`🔒 Meet this one first: only characters you have can get a nickname~ ʕ•ᴥ•ʔ`)
+      if (raw === '-' || raw === '') {
+        if (raw === '' ) return say(`What should ${nameOf(bear)} be called? /kuma nickname ${arg} <nickname>`)
+        await editStore($, 'nicknames', asNicknames, mine => Object.fromEntries(Object.entries(mine).filter(([id]) => id !== bear.id)))
+        await loadLook($)
+        await syncBackup($)
+        return say(`🏷 ${bear.face} ${bear.kana} has no nickname now.`)
+      }
+      const nick = cleanNickname(raw)
+      if (nick === '') return say(`That nickname has nothing left after removing special characters. Try letters, numbers or emoji.`)
+      await editStore($, 'nicknames', asNicknames, mine => ({ ...mine, [bear.id]: nick }))
+      await loadLook($)
+      await syncBackup($)
+      return say(`🏷 ${bear.face} ${bear.kana} is now called 「${nick}」~ ${nick.length >= NICK_MAX ? '(cut to 16 characters)' : '♪'}`)
+    }
 
     if (verb === 'sessions' || verb === 'list') {
       const now = await $.clock.now()
@@ -1352,7 +1597,7 @@ export const register: Register = on => {
     }
 
     // /kuma bears: the bears you have met, with every form you can call.
-    if (verb === 'bears' || verb === 'names' || verb === 'help') {
+    if (verb === 'names' || verb === 'help' || verb === 'friends' || ANIMALS.some(a => a.words === verb)) {
       const counts = asCounts(await $.store.get('hearts'))
       const met = asList(await $.store.get('met'))
       const found = asList(await $.store.get('found'))
@@ -1368,7 +1613,7 @@ export const register: Register = on => {
         : met.includes(bear.id) || (counts[bear.id] ?? 0) > 0
       const rows = (list: { bear: Bear; i: number }[]) => list.flatMap(({ bear, i }) => {
         const here = (r: number) => (i === current && (isRoyal(bear) || r === currentRare) ? '▸' : ' ')
-        const out = [`${here(0)} /kuma ${name(bear).padEnd(11)} ${bear.face}  ${bear.kana}${aliases(bear)}`]
+        const out = [`${here(0)} /kuma ${name(bear).padEnd(11)} ${bear.face}  ${nameOf(bear)}${aliases(bear)}`]
         if (!isRoyal(bear)) {
           for (const r of [1, 2]) {
             const tag = pick(RARE, r).tag
@@ -1393,6 +1638,7 @@ export const register: Register = on => {
         '',
         '  /kuma <bear> sr · /kuma <bear> ssr call a sakura/gold version you have found',
         '  /kuma next · random bear you have   /kuma pin <bear> · every session   /kuma random · back to random',
+        '  /kuma animal <bear|dog|cat|bird|rabbit> · change the look   /kuma nickname <name> <nickname> · name a friend',
       ].join('\n'))
     }
 
@@ -1413,7 +1659,7 @@ export const register: Register = on => {
         const forms = isRoyal(bear)
           ? ''
           : `${found.includes(`${bear.id}:SR`) ? ' 🌸' : ''}${found.includes(`${bear.id}:SSR`) ? ' 👑' : ''}`
-        return `${i === current ? '▸' : ' '} ${bear.face}  ${bear.kana}${forms}   ${heartsBar(lvl)} Lv.${lvl} ${color} · ${progressOf({ tasks, level: lvl })}`
+        return `${i === current ? '▸' : ' '} ${bear.face}  ${nameOf(bear)}${forms}   ${heartsBar(lvl)} Lv.${lvl} ${color} · ${progressOf({ tasks, level: lvl })}`
       }
       const section = (title: string, list: { bear: Bear; i: number }[]) => {
         const have = list.filter(({ bear }) => got(bear))
@@ -1453,7 +1699,7 @@ export const register: Register = on => {
           const lvl = levelFor(tasks)
           const nextAt = LEVELS[lvl]
           const toNext = nextAt === undefined ? 'max' : `${nextAt - tasks} to Lv.${lvl + 1}`
-          return `${i === current ? '▸' : ' '} ${bear.face}  ${bear.kana}  ${heartsBar(lvl)} Lv.${lvl} · ${tasks} tasks (${toNext})`
+          return `${i === current ? '▸' : ' '} ${bear.face}  ${nameOf(bear)}  ${heartsBar(lvl)} Lv.${lvl} · ${tasks} tasks (${toNext})`
         })
       return say(['💕 Friendship 好感度', ...rows].join('\n'))
     }
@@ -1468,11 +1714,11 @@ export const register: Register = on => {
       const rows = regular.map(bear => {
         const hasSr = found.includes(`${bear.id}:SR`)
         const hasSsr = found.includes(`${bear.id}:SSR`)
-        return `  ${bear.face}  ${bear.kana}   SR ${hasSr ? '🌸' : '·'}   SSR ${hasSsr ? '👑' : '·'}`
+        return `  ${bear.face}  ${nameOf(bear)}   SR ${hasSr ? '🌸' : '·'}   SSR ${hasSsr ? '👑' : '·'}`
       })
       const royalRows = royal.map(bear => {
         const has = found.includes(`${bear.id}:${tierTag(bear)}`)
-        return has ? `  ${bear.face}  ${bear.kana} (${bear.name})  ${tierTag(bear)} ✓` : `  ❓  ??? ${tierTag(bear)}  (not met yet)`
+        return has ? `  ${bear.face}  ${nameOf(bear)} (${bear.name})  ${tierTag(bear)} ✓` : `  ❓  ??? ${tierTag(bear)}  (not met yet)`
       })
       const royalFound = royal.filter(b => found.includes(`${b.id}:${tierTag(b)}`)).length
       const royalSr = found.filter(k => royal.some(b => k === `${b.id}:SR`)).length
@@ -1522,7 +1768,7 @@ export const register: Register = on => {
       const files = await backupFiles($)
       if (files.length === 0) return say('💾 Backup is not available (no home folder found).')
       const rows: string[] = ['💾 Auto-backup']
-      for (const file of files) {
+      for (const file of files.filter(f => f.old !== true)) {
         const error = failed.get(file.path)
         if (error !== undefined) {
           rows.push(`   ✗ ${file.where}: could not write`)
@@ -1566,7 +1812,7 @@ export const register: Register = on => {
         return say([
           `✏ 今日の漢字クイズ  ${q.k}   hint: ${q.hint}`,
           '   How do you read it? Answer with /kuma kanji <reading>, in romaji or hiragana.',
-          `   ${left} ${left === 1 ? 'try' : 'tries'} left today · a right answer gives ${bear.kana} a heart ♥`,
+          `   ${left} ${left === 1 ? 'try' : 'tries'} left today · a right answer gives ${nameOf(bear)} a heart ♥`,
         ].join('\n'))
       }
 
@@ -1626,7 +1872,7 @@ export const register: Register = on => {
 
     if (verb === 'random') {
       await $.store.delete('pinned')
-      for (const file of await backupFiles($)) {
+      for (const file of (await backupFiles($)).filter(f => f.old !== true)) {
         const saved = await readBackup($, file.path).catch(() => null)
         if (saved === null) continue
         const unpinned: Backup = { ...saved, pinned: null, savedAt: await $.clock.now() }
@@ -1643,15 +1889,15 @@ export const register: Register = on => {
       }
       const target = pick(BEARS, found)
       if (isRoyal(target) && !asList(await $.store.get('found')).includes(`${target.id}:${pick(RARE, target.tier ?? 0).tag}`)) {
-        return say(`🔒 ${target.kana} is a royal bear. Meet it in a rare pull first~ 🏰`)
+        return say(`🔒 ${nameOf(target)} is a royal bear. Meet it in a rare pull first~ 🏰`)
       }
       if (!isRoyal(target) && !(await hasMet($, target))) {
-        return say(`🔒 You have not met ${target.kana} yet. Meet it in a new session first~ ʕ•ᴥ•ʔ`)
+        return say(`🔒 You have not met ${nameOf(target)} yet. Meet it in a new session first~ ʕ•ᴥ•ʔ`)
       }
       await $.store.set('pinned', found)
       await syncBackup($)
       const bear = pick(BEARS, found)
-      return say(`📌 ${bear.face}  ${bear.kana} will greet you in every new session. (/kuma random to undo)`)
+      return say(`📌 ${bear.face}  ${nameOf(bear)} will greet you in every new session. (/kuma random to undo)`)
     }
 
     // /kuma or /kuma <bear>: change this session's bear only.
@@ -1664,14 +1910,14 @@ export const register: Register = on => {
       const have = asList(await $.store.get('found'))
       const unlocked = have.includes(`${target.id}:${pick(RARE, target.tier ?? 0).tag}`)
       if (isRoyal(target) && !unlocked) {
-        return say(`🔒 ${target.kana} is a royal bear. It only appears from a rare pull (SR or SSR)… keep starting sessions~ 🏰`)
+        return say(`🔒 ${nameOf(target)} is a royal bear. It only appears from a rare pull (SR or SSR)… keep starting sessions~ 🏰`)
       }
       if (!isRoyal(target) && !(await hasMet($, target))) {
-        return say(`🔒 You have not met ${target.kana} yet. New bears only appear by chance when a session starts~ ʕ•ᴥ•ʔ`)
+        return say(`🔒 You have not met ${nameOf(target)} yet. New bears only appear by chance when a session starts~ ʕ•ᴥ•ʔ`)
       }
       if (!isRoyal(target) && want > 0 && !have.includes(`${target.id}:${pick(RARE, want).tag}`)) {
         const what = want === 1 ? 'sakura SR 🌸' : 'gold SSR 👑'
-        return say(`🔒 You have not found the ${what} ${target.kana} yet. It appears from a rare pull in a new session~`)
+        return say(`🔒 You have not found the ${what} ${nameOf(target)} yet. It appears from a rare pull in a new session~`)
       }
     }
     const roll = found >= 0 ? { index: found, rare: want } : await randomOwned($, current, await read($, rarity))
@@ -1679,7 +1925,7 @@ export const register: Register = on => {
     const r = await read($, rarity)
 
     return say(`${faceOf(bear, r)}  ${kanaOf(bear, r)}${tagOf(r)} (${bear.name}) is your companion for this session!`)
-  })
+  }).catch(() => ({ text: T('🐾 Something got tangled in the forest… please try that /kuma command again ʕ;ᴥ;ʔ'), isTextDisplayOnly: true as const }))
 
   on('prompt.submit', async ($, e, next) => {
     hadError = false
@@ -1729,7 +1975,7 @@ export const register: Register = on => {
         if (lvl > before.level) {
           const newRow = rowOf(lvl) > rowOf(before.level)
           const color = newRow ? ` · new heart color: ${pick(HEART_ROWS, rowOf(lvl)).name}!` : ''
-          $.ui.toast(`💕 ${kanaOf(bear, r)} reached Lv.${lvl}! ${heartsBar(lvl)}${color}`, { timeoutMs: 8000 })
+          toast($, `💕 ${kanaOf(bear, r)} reached Lv.${lvl}! ${heartsBar(lvl)}${color}`, { timeoutMs: 8000 })
         }
         if (lvl >= 50) await award($, 'lv_50')
         if (lvl >= 100) await award($, 'lv_100')
@@ -1753,8 +1999,8 @@ export const register: Register = on => {
     }
     if (startedAt > 0 && seconds >= NOTIFY_AFTER_S) {
       const line = pick(bear.lines[now], hash(`${seconds}`))
-      $.ui.toast(`お疲れさま! ${faceOf(bear, r)}🍵  (${seconds}s)`)
-      void $.ui.notify(`${bear.face} ${line}`, { title: `${kanaOf(bear, r)} · くまのお茶屋` })
+      toast($, `お疲れさま! ${faceOf(bear, r)}🍵  (${seconds}s)`)
+      void notify($, `${bear.face} ${line}`, { title: `${kanaOf(bear, r)} · くまのお茶屋` })
     }
     await syncBackup($)
 
@@ -1780,8 +2026,8 @@ export const register: Register = on => {
         <Text>
           <Text color={season.color}>{season.icons.split(' ')[0]} </Text>
           <Text bold color={bear.color}>{faceOf(bear, r)}</Text>
-          <Text bold color="#7bc47f">  くまの森  </Text>
-          <Text color="#7bc47f">Bear Forest 🌲</Text>
+          <Text bold color="#7bc47f">  もふもふの森  </Text>
+          <Text color="#7bc47f">Fluffy Forest 🌲</Text>
         </Text>
         <Text>
           <Text bold>{greet.icon} {greet.jp}!</Text>
@@ -1796,7 +2042,7 @@ export const register: Register = on => {
           {season.icons}  {season.name}{season.note !== null ? `  ·  ${season.note}` : ''}
         </Text>
         <Text color={luck === null ? undefined : FORTUNES.find(x => x.rank === luck)?.color} dimColor={luck === null}>
-          {luck === null ? '🎋 今日のおみくじ: not drawn yet (/kuma omikuji)' : `🎋 今日のおみくじ: ${luck}`}
+          {luck === null ? T('🎋 今日のおみくじ: not drawn yet (/kuma omikuji)') : `🎋 今日のおみくじ: ${luck}`}
         </Text>
         {today !== null ? (
           <Text bold color="#f9c74f">
@@ -1810,7 +2056,7 @@ export const register: Register = on => {
         <Text>
           <Text color="#f5a9c8">✏ 漢字クイズ: </Text>
           <Text bold>{kanjiOfDay(d).k}</Text>
-          <Text dimColor> {kanjiOfDay(d).hint} · /kuma kanji</Text>
+          <Text dimColor> {kanjiOfDay(d).hint} · {T('/kuma kanji')}</Text>
         </Text>
         <Text>
           <Text color="#cba6f7">🔤 今日の言葉: </Text>
@@ -1831,7 +2077,7 @@ export const register: Register = on => {
     const own = BEAR_WORDS[pick(BEARS, await read($, companion)).id]
     const word = pick(own?.spin ?? SPINNER, hash(e.props.word))
 
-    return next({ ...e, props: { ...e.props, word, suffix: '… ʕ•ᴥ•ʔ' } })
+    return next({ ...e, props: { ...e.props, word, suffix: T('… ʕ•ᴥ•ʔ') } })
   })
 
   // "Baked for 3s" becomes the current bear's own word, e.g. "Deduced for 3s".
@@ -1843,8 +2089,8 @@ export const register: Register = on => {
   on('ui.render', { component: 'Placeholder' }, ($, e, next) => {
     const greet = greetingAt(new Date())
     const text = greet.isLate
-      ? 'ʕ-ᴥ-ʔ💤 still awake? one last task, then sleep~'
-      : `ʕ•ᴥ•ʔ ${greet.icon} ${greet.jp}! what shall we brew today?`
+      ? T('ʕ-ᴥ-ʔ💤 still awake? one last task, then sleep~')
+      : T(`ʕ•ᴥ•ʔ ${greet.icon} ${greet.jp}! what shall we brew today?`)
 
     return next({ ...e, props: { ...e.props, text } })
   })
@@ -1874,12 +2120,13 @@ export const register: Register = on => {
   })
 
   // The companion row above the prompt.
-  // C. After the context is compacted, the honey jar is empty again.
+  // C. After the context is compacted, the honey jar (or bowl, plate, feeder, basket) is empty again.
   on('session.compact', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) {
       const bear = pick(BEARS, await read($, companion))
-      $.ui.toast(`🍯 ${bear.face} ${bear.kana}: 「Shared the honey with everyone~ the jar is empty again」`, { timeoutMs: 6000 })
+      // Straight to $.ui.toast: the line is already in the animal's words.
+      $.ui.toast(`${ANIMAL.food.icon} ${bear.face} ${nameOf(bear)}: 「${ANIMAL.food.emptied}」`, { timeoutMs: 6000 })
     }
     return done
   }).catch(($, e, next) => next(e))
@@ -1912,7 +2159,7 @@ export const register: Register = on => {
       void $.clock.sleep(WAIT_NOTIFY_MS).then(async () => {
         if (mine !== waitToken || (await read($, waiting)) !== why) return
         const bear = pick(BEARS, await read($, companion))
-        $.ui.notify(waitLine(bear, why), { title: `${bear.kana} is waiting for you` })
+        notify($, waitLine(bear, why), { title: `${nameOf(bear)} is waiting for you` })
       }).catch(() => undefined)
     }
     if (why === null) waitToken += 1
@@ -1962,17 +2209,17 @@ export const register: Register = on => {
         </Text>
         <Text dimColor>Lv.{f.level} ({progressOf(f)})</Text>
         <Text italic>「{line}」</Text>
-        <Button key="next-bear" label="next bear" onPress={() => void read($, rarity).then(r => randomOwned($, index, r)).then(o => switchTo($, o.index, o.rare))} />
+        <Button key="next-bear" label={T('next bear')} onPress={() => void read($, rarity).then(r => randomOwned($, index, r)).then(o => switchTo($, o.index, o.rare))} />
       </Box>
       {shown.map(h => {
         const helper = pick(BEARS, h.bear)
         return (
           <Text key={`helper-${h.agentId}`} dimColor={h.done > 0}>
-            {'  ↳ '}<Text color={helper.color}>{helper.face} {helper.kana}</Text> {h.doing}{h.done === 0 ? '…' : ''} <Text dimColor>· {h.task}</Text>
+            {'  ↳ '}<Text color={helper.color}>{helper.face} {nameOf(helper)}</Text> {h.doing}{h.done === 0 ? '…' : ''} <Text dimColor>· {h.task}</Text>
           </Text>
         )
       })}
-      {team.length > shown.length && <Text dimColor>{`  ↳ +${team.length - shown.length} more helper bears`}</Text>}
+      {team.length > shown.length && <Text dimColor>{T(`  ↳ +${team.length - shown.length} more helper bears`)}</Text>}
       </Box>
     )
   })

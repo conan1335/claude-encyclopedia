@@ -127,7 +127,7 @@ test('levels go to 100 and the stats show them', async ($, on) => {
 })
 
 test('progress in the iCloud backup is merged into a fresh store, and saved locally too', async ($, on) => {
-  const icloud = '/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Claude Kuma/kuma-no-mori-backup.json'
+  const icloud = '/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Claude Mofumofu/mofumofu-no-mori-backup.json'
   const files: Record<string, string> = {
     [icloud]: signed({
       savedAt: 1, hearts: { miko: 40 }, badges: ['first_task'], met: ['miko'], days: [], found: ['miko:SR'],
@@ -155,7 +155,7 @@ test('progress in the iCloud backup is merged into a fresh store, and saved loca
   const badges = (await ($.command.run({ command: 'kuma', args: 'badges' } as never) as Promise<{ text?: string }>)).text ?? ''
   expect(badges).toContain('初めの一歩 · First Step  ✓')
   // The local backup holds it now as well, signed.
-  const local = JSON.parse(files['/Users/me/.kuma-no-mori/backup.json'] ?? '{}') as Backup
+  const local = JSON.parse(files['/Users/me/.mofumofu-no-mori/backup.json'] ?? '{}') as Backup
   expect(local.hearts.miko).toBe(40)
   expect(local.kanjiSolved).toBe(7)
   const { sig, ...rest } = local
@@ -163,8 +163,8 @@ test('progress in the iCloud backup is merged into a fresh store, and saved loca
 })
 
 test('a refused iCloud write still saves the local copy and warns once', async ($, on) => {
-  const icloud = '/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Claude Kuma/kuma-no-mori-backup.json'
-  const local = '/Users/me/.kuma-no-mori/backup.json'
+  const icloud = '/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Claude Mofumofu/mofumofu-no-mori-backup.json'
+  const local = '/Users/me/.mofumofu-no-mori/backup.json'
   const files: Record<string, string> = {
     [icloud]: signed({
       savedAt: 1, hearts: { miko: 40 }, badges: [], met: ['miko'], days: [], found: [], kichi: null, omikuji: null, pinned: null, kanjiSolved: 0,
@@ -197,7 +197,7 @@ test('a refused iCloud write still saves the local copy and warns once', async (
   expect(JSON.parse(files[local] ?? '{}').hearts?.miko).toBe(40)
   const backup = (await ($.command.run({ command: 'kuma', args: 'backup' } as never) as Promise<{ text?: string }>)).text ?? ''
   expect(backup).toContain('✗ iCloud Drive')
-  expect(backup).toContain('✓ ~/.kuma-no-mori')
+  expect(backup).toContain('✓ ~/.mofumofu-no-mori')
   expect(logs.filter(l => l.includes('iCloud')).length).toBe(1)
 })
 
@@ -394,7 +394,7 @@ const startWithFiles = async (
   return kept
 }
 
-const LOCAL = '/Users/me/.kuma-no-mori/backup.json'
+const LOCAL = '/Users/me/.mofumofu-no-mori/backup.json'
 const honest: Backup = {
   savedAt: 1, hearts: { miko: 5 }, badges: [], met: ['miko'], days: [], found: [],
   kichi: null, omikuji: null, pinned: null, kanjiSolved: 0,
@@ -461,4 +461,92 @@ test('removing the seal by hand does not help once a signed backup exists', asyn
   const kept = await startWithFiles($, on, { hearts: { miko: 900 }, met: ['miko'] }, { [LOCAL]: signed(honest) }, toasts)
   expect(toasts.some(t => t.includes('edited outside the forest'))).toBe(true)
   expect(((kept['hearts'] ?? {}) as Record<string, number>).miko).toBe(5)
+})
+
+// ---- The rename, animals and nicknames ---------------------------------------------
+
+const OLD_LOCAL = '/Users/me/.kuma-no-mori/backup.json'
+const run = ($: Parameters<typeof startWithFiles>[0], args: string, command = 'kuma') =>
+  $.command.run({ command, args } as never) as Promise<{ text?: string }>
+
+test('progress in the kuma-no-mori backup carries over, and the old file is left alone', async ($, on) => {
+  const toasts: string[] = []
+  const oldText = signed({ ...honest, hearts: { miko: 25, ekiin: 37 }, met: ['miko', 'ekiin'], found: ['ekiin:SR'], kanjiSolved: 2 })
+  const files: Record<string, string> = { [OLD_LOCAL]: oldText }
+  const kept = await startWithFiles($, on, {}, files, toasts)
+  expect(((kept['hearts'] ?? {}) as Record<string, number>).ekiin).toBe(37)
+  expect(kept['found'] as string[]).toContain('ekiin:SR')
+  expect(JSON.parse(files[LOCAL] ?? '{}').hearts?.ekiin).toBe(37)
+  expect(files[OLD_LOCAL]).toBe(oldText)
+})
+
+test('/kuma animal turns every character into the chosen animal, and only the look changes', async ($, on) => {
+  const toasts: string[] = []
+  const files: Record<string, string> = { [LOCAL]: signed({ ...honest, met: ['miko', 'poet'], hearts: { miko: 5, poet: 3 } }) }
+  const kept = await startWithFiles($, on, {}, files, toasts)
+  await run($, 'poet')
+
+  const menu = (await run($, 'animal')).text ?? ''
+  for (const id of ['bear', 'dog', 'cat', 'bird', 'rabbit']) expect(menu).toContain(`/kuma animal ${id}`)
+
+  const cat = (await run($, 'animal neko')).text ?? ''
+  expect(cat).toContain('a cat now')
+  // The command and the context meter follow the animal.
+  expect(cat).toContain('Your command is /neko now')
+  expect(cat).toContain('🐟 fish')
+  expect(cat).toContain('文学ねこ')
+  expect(cat).toContain('(=')
+  expect(cat).not.toContain('ʕ')
+  expect(kept['animal']).toBe('cat')
+  // The wording and the commands follow: /neko cats lists them, and /mofu always answers.
+  const names = (await run($, 'cats', 'neko')).text ?? ''
+  expect(names).toContain('ねこ')
+  expect(names).not.toContain('くま')
+  expect(names).toContain('/neko <cat>')
+  expect(names).not.toContain('/kuma')
+  expect(((await run($, 'bears', 'mofu')).text ?? '')).toContain('/neko <cat>')
+  // Hearts are the same as before.
+  const stats = (await run($, 'stats')).text ?? ''
+  expect(stats).toContain('文学ねこ')
+  // The backup keeps the choice, signed.
+  const saved = JSON.parse(files[LOCAL] ?? '{}') as Backup
+  expect(saved.animal).toBe('cat')
+  const { sig, ...rest } = saved
+  expect(sig).toBe(signBackup(rest))
+
+  const rabbit = (await run($, 'animal rabbit')).text ?? ''
+  expect(rabbit).toContain('文学うさぎ')
+  const back = (await run($, 'animal bear')).text ?? ''
+  expect(back).toContain('文学くま')
+  expect(back).toContain('ʕ')
+  expect(((await run($, 'animal dragon')).text ?? '')).toContain('Which animal?')
+})
+
+test('/kuma nickname names a character you have, everywhere it shows', async ($, on) => {
+  const toasts: string[] = []
+  const files: Record<string, string> = { [LOCAL]: signed({ ...honest, met: ['miko', 'poet'], hearts: { miko: 5, poet: 3 } }) }
+  const kept = await startWithFiles($, on, {}, files, toasts)
+
+  const named = (await run($, 'nickname poet Mochi 🍡')).text ?? ''
+  expect(named).toContain('「Mochi 🍡」')
+  expect((kept['nicknames'] as Record<string, string>).poet).toBe('Mochi 🍡')
+  const now = (await run($, 'poet')).text ?? ''
+  expect(now).toContain('「Mochi 🍡」文学くま')
+  expect(((await run($, 'nicknames')).text ?? '')).toContain('「Mochi 🍡」')
+  // Kept in the signed backup.
+  const saved = JSON.parse(files[LOCAL] ?? '{}') as Backup
+  expect(saved.nicknames?.poet).toBe('Mochi 🍡')
+  const { sig, ...rest } = saved
+  expect(sig).toBe(signBackup(rest))
+
+  // Nicknames follow the animal.
+  expect(((await run($, 'animal cat')).text ?? '')).toContain('「Mochi 🍡」文学ねこ')
+  // Not for characters you have not met, and cleaned of what would break a line.
+  expect(((await run($, 'nickname samurai Ken')).text ?? '') + ((await run($, 'nickname ninja Ken')).text ?? '')).toContain('🔒')
+  const odd = (await run($, 'nickname miko \x1b[31mRed「x」Name that is far too long')).text ?? ''
+  expect(odd).not.toContain('\x1b')
+  expect((kept['nicknames'] as Record<string, string>).miko?.length).toBeLessThanOrEqual(16)
+  // And removed with -.
+  expect(((await run($, 'nickname poet -')).text ?? '')).toContain('no nickname now')
+  expect((kept['nicknames'] as Record<string, string>).poet).toBeUndefined()
 })

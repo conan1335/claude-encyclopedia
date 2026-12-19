@@ -1,12 +1,12 @@
-# 🐻🌲 くまの森 Bear Forest (kuma-no-mori)
+# 🐾🌲 もふもふの森 Fluffy Forest (mofumofu-no-mori)
 
-A cute Japanese bear companion plugin for Claude Code in the terminal.
-A bear keeps you company while you code: it greets you, reacts to what Claude is doing,
-cheers when a task is done, and slowly becomes your friend.
+A cute Japanese companion plugin for Claude Code in the terminal. A friend keeps you company
+while you code (a bear, dog, cat, bird or rabbit, your choice): it greets you, reacts to what
+Claude is doing, cheers when a task is done, and slowly becomes your friend.
 
 ```
 ╭──────────────────────────────────────────────╮
-│ 🌸 ⛩ʕ •ᴥ• ʔ🎐  くまの森  Bear Forest 🌲        │
+│ 🌸 ⛩ʕ •ᴥ• ʔ🎐  もふもふの森  Fluffy Forest 🌲    │
 │ 🌤 こんにちは!  巫女くま  ♥♥♥♡♡ Lv.3            │
 │ ✏ 漢字クイズ: 🌸 · /kuma kanji                 │
 ╰──────────────────────────────────────────────╯
@@ -17,7 +17,7 @@ cheers when a task is done, and slowly becomes your friend.
 At the prompt of a Claude Code session in a terminal:
 
 ```
-/plugin install kuma-no-mori --marketplace conan1335/claude-encyclopedia
+/plugin install mofumofu-no-mori --marketplace conan1335/claude-encyclopedia
 ```
 
 ## What it does
@@ -26,6 +26,10 @@ At the prompt of a Claude Code session in a terminal:
   soldier, sun, moon, star, cloud…), each with its own face, colour, lines, spinner words and
   "done" words. Some bears like a time of day: the sun bear comes more often in the morning,
   the moon bear at night…
+- **Choose your animal.** `/kuma animal cat` turns every character into a cat: 忍者くま
+  `🥷ʕ •̀ᴥ•́ ʔ🌙` becomes 忍者ねこ `🥷(= •̀ω•́ =)🌙`. Bear 🐻, dog 🐶, cat 🐱, bird 🐦 or rabbit 🐰.
+  Only the look changes: your collection, hearts and nicknames stay.
+- **Nicknames.** `/kuma nickname poet Mochi` and your 文学くま is 「Mochi」文学くま everywhere.
 - **Rare pulls.** Each new session rolls 🌸 SR (8%) or 👑 SSR (2%). Half of those bring a
   secret royal bear instead of a sakura or golden version of the regular bear. Who they are
   is for you to find out 🔒
@@ -39,16 +43,21 @@ At the prompt of a Claude Code session in a terminal:
   for…", "patrolling for…").
 - **Waiting for you.** A gentle line and a notification when Claude waits for a permission
   prompt or your answer.
-- **Honey jar status line.** 🍯▰▰▰▱▱ 58%, coloured green, yellow, orange and red as the context
-  fills up.
+- **Context meter in the status line.** It fills with your animal's food as the context grows,
+  coloured green, yellow, orange and red: 🍯▰▰▰▱▱ 58% honey for bears, 🦴 bones for dogs,
+  🐟 fish for cats, 🌾 seeds for birds, 🥕 carrots for rabbits. After the context is compacted,
+  your friend empties it again.
 - **Daily things.** Omikuji fortune, Japanese word of the day, a kanji quiz, Japanese and Thai
   holidays, seasons, and badges.
 - **Update reminder.** A heads-up when a newer Claude Code is out (Homebrew or npm installs).
-- **Backup.** Progress is saved to `~/.kuma-no-mori/backup.json` and, when available, to
-  iCloud Drive (`Claude Kuma/`), and merged back at every session start. Progress and backups
+- **Backup.** Progress is saved to `~/.mofumofu-no-mori/backup.json` and, when available, to
+  iCloud Drive (`Claude Mofumofu/`), and merged back at every session start. Progress and backups
   are sealed and signed, so hand-edited progress is put back from the last real backup.
 
 ## Commands
+
+`/mofu` always works. Your animal also has its own command, which the help text uses:
+🐻 `/kuma` · 🐶 `/inu` · 🐱 `/neko` · 🐦 `/tori` · 🐰 `/usagi`. The examples below use `/kuma`.
 
 | Command | What it does |
 |---|---|
@@ -57,6 +66,8 @@ At the prompt of a Claude Code session in a terminal:
 | `/kuma <bear>` | Switch to a bear you have met, for this session |
 | `/kuma <bear> sr` · `ssr` | Call a sakura SR or golden SSR version you have found |
 | `/kuma next` | A random bear you already have |
+| `/kuma animal <bear\|dog\|cat\|bird\|rabbit>` | Change what every character looks like |
+| `/kuma nickname <name> <nickname>` · `/kuma nicknames` | Name a character you have (`-` removes it) · list them |
 | `/kuma pin <bear>` · `/kuma random` | The same bear every session · back to random |
 | `/kuma collection` · `stats` · `badges` | Collection, levels and achievements |
 | `/kuma omikuji` · `word` · `holiday` · `kanji` | Fortune, word of the day, holidays, kanji quiz |
@@ -73,9 +84,9 @@ At the prompt of a Claude Code session in a terminal:
 ## Development
 
 ```
-claude --plugin-dir ./terminal/kuma-no-mori   # run it from this folder
-claude plugin validate ./terminal/kuma-no-mori
-claude plugin test ./terminal/kuma-no-mori
+claude --plugin-dir ./terminal/mofumofu-no-mori   # run it from this folder
+claude plugin validate ./terminal/mofumofu-no-mori
+claude plugin test ./terminal/mofumofu-no-mori
 ```
 
 The bears, their words, the duos and the pull rates are data, not code. Their readable source

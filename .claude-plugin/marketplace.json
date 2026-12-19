@@ -8,9 +8,9 @@
   },
   "plugins": [
     {
-      "name": "kuma-no-mori",
-      "source": "./terminal/kuma-no-mori",
-      "description": "くまの森 Bear Forest: a cute Japanese bear companion plugin for Claude Code in the terminal"
+      "name": "mofumofu-no-mori",
+      "source": "./terminal/mofumofu-no-mori",
+      "description": "もふもふの森 Fluffy Forest: a cute Japanese companion plugin for Claude Code in the terminal (bears, dogs, cats, birds or rabbits)"
     }
   ]
 }

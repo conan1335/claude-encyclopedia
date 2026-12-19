@@ -5,7 +5,7 @@ export type Helper = { agentId: string; bear: number; task: string; doing: strin
 
 declare module 'claude-code' {
   interface PluginState {
-    'kuma-no-mori': {
+    'mofumofu-no-mori': {
       companion: number
       mood: Mood
       rarity: number
