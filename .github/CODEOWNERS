@@ -1,0 +1,13 @@
+# Changes to these files need the owner's review: the ruleset on main requires code owner review.
+
+# Repository settings: who owns what, the CI checks, what stays out of git.
+/.github/                                        @conan1335
+/.gitignore                                      @conan1335
+
+# The marketplace listing and each plugin's manifest (name, version, what it loads).
+/.claude-plugin/                                 @conan1335
+/plugins/*/.claude-plugin/                       @conan1335
+
+# mofumofu-no-mori's sealed characters and the script that seals them.
+/plugins/mofumofu-no-mori/hooks/forest.gen.ts    @conan1335
+/plugins/mofumofu-no-mori/scripts/               @conan1335
