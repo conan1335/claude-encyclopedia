@@ -96,7 +96,8 @@ switch animals. Your animal also has its own command, which the help text uses:
 | `/kuma omikuji` · `word` · `holiday` · `kanji` | Fortune, word of the day, holidays, kanji quiz |
 | `/kuma sessions` | Bears in your other open sessions |
 | `/kuma update` | Check for a newer Claude Code |
-| `/kuma forest` | The Forest pane: today's sign, your friends, the animals |
+| `/kuma talk <message>` · `/kuma talk` | Chat with the bear with you · the talk so far |
+| `/kuma forest` | The Forest pane: today's sign, a 💬 talk box, your friends, the animals |
 | `/kuma backup` | Where your progress is saved, and how many installs share it |
 
 ## Notes
@@ -104,6 +105,12 @@ switch animals. Your animal also has its own command, which the help text uses:
 - The status line works with any status line, and reads the context percentage from the
   GSD status line when it is there.
 - All bears are original characters built on Japanese archetypes.
+- **Chat** (`/kuma talk` and the 💬 box in the Forest pane): replies always come from Haiku,
+  whatever model your session uses. Only where Haiku is blocked (for example by an
+  organization's model allowlist) does the chat use your session's current model. Each reply
+  is a model call that counts toward `/cost`; there are 30 talks a day, and the first talk of a
+  day gives a heart. The last 10 messages with each character stay in this install's own
+  store: they are not written to the shared save.
 
 ## Development
 

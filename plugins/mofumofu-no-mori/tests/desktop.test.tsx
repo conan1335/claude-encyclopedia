@@ -154,7 +154,7 @@ test('the Forest pane has a badge shelf: earned badges in colour, locked ones di
   const { run } = await start($, on, { met: ['miko', 'poet'], hearts: { miko: 5, poet: 3 }, badges: ['first_task', 'duo'] })
   await run('poet')
   const ui = await $.ui.mount({ ...FOREST, surface: 'desktop' } as never)
-  expect((await ui.find({ type: 'Text', text: /実績 Badges/ }))?.text).toMatch(/Badges 2\/30/)
+  expect((await ui.find({ type: 'Text', text: /実績 Badges/ }))?.text).toMatch(/Badges 2\/33/)
   expect(await ui.find({ type: 'Text', text: /^🐾$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^🤝$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^🏃$/ })).toBeUndefined()
@@ -170,7 +170,7 @@ test('naming and pinning a friend earn their badges', async ($, on) => {
   const list = (await run('badges')).text ?? ''
   expect(list).toMatch(/🏷 名付け親 · Name Giver {2}✓/)
   expect(list).toMatch(/📌 推し · My Favourite {2}✓/)
-  expect(list).toContain('/30')
+  expect(list).toContain('/33')
 })
 
 test('pressing an animal in the Forest pane redraws the picture above the prompt, with the same friend', async ($, on) => {
@@ -236,4 +236,94 @@ test('the Forest pane shows friends as cards, the rarest first, a page at a time
     if (surface === 'terminal') expect(JSON.stringify(await ui.drawn())).toContain('"overflowY":"scroll"')
     await ui.unmount()
   }
+})
+
+// Chat: the model calls, answered here. `blocked` names the models the organization refuses.
+const chatModel = (on: Start[1], blocked: string[] = []) => {
+  const calls: { model: string; prompt: string; system: string }[] = []
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('model.complete', (_, e) => {
+    const call = e as unknown as { model: string; prompt: string; system?: unknown }
+    calls.push({ model: call.model, prompt: String(call.prompt), system: JSON.stringify(call.system ?? '') })
+    if (blocked.includes(call.model)) throw new Error(`model ${call.model} is not allowed`)
+    const id = call.model === 'haiku' ? 'claude-haiku-5-5' : call.model
+    return { value: { isAnswered: true, text: 'Konnichiwa~ the shrine is quiet today ⛩', usage: {}, model: id } as never }
+  })
+  return calls
+}
+
+test('/mofu talk chats with the friend through Haiku, keeps the talk, and gives a heart once a day', async ($, on) => {
+  const calls = chatModel(on)
+  const { run } = await start($, on, { met: ['miko'], hearts: { miko: 5 } })
+  await run('miko')
+  const first = await run('talk hello there')
+  expect(first.text ?? '').toContain('巫女くま: Konnichiwa~')
+  expect(first.text ?? '').toMatch(/haiku · 29 talks left today · ♥ \+1/)
+  expect(calls.length).toBe(1)
+  expect(calls[0]?.model).toBe('haiku')
+  // The friend's own voice is in the system prompt, and the message in the prompt.
+  expect(calls[0]?.system).toContain('巫女くま')
+  expect(calls[0]?.prompt).toContain('Person: hello there')
+  // The first talk earns はじめまして.
+  expect((await run('badges')).text ?? '').toMatch(/💬 はじめまして · Nice to Meet You  ✓/)
+  // The second talk carries the first in its prompt, and gives no second heart today.
+  const second = await run('talk how are you')
+  expect(second.text ?? '').not.toContain('♥ +1')
+  expect(calls[1]?.prompt).toContain('Person: hello there')
+  expect(calls[1]?.prompt).toContain('You: Konnichiwa~')
+  // Alone, /mofu talk shows the talk so far.
+  expect((await run('talk')).text ?? '').toContain('you: how are you')
+  expect((await run('stats')).text ?? '').toContain('巫女くま')
+})
+
+test('where Haiku is blocked, the chat uses the session model', async ($, on) => {
+  const calls = chatModel(on, ['haiku'])
+  const { run } = await start($, on, { met: ['miko'], hearts: { miko: 5 } })
+  await run('miko')
+  const talked = await run('talk hi')
+  expect(calls.map(c => c.model)).toEqual(['haiku', 'claude-opus-5-5'])
+  expect(talked.text ?? '').toContain('Konnichiwa~')
+  expect(talked.text ?? '').toContain('(opus ·')
+})
+
+test('the chat stops at 30 talks a day without calling a model', async ($, on) => {
+  const calls = chatModel(on)
+  const d = new Date()
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const { run } = await start($, on, { met: ['miko'], hearts: { miko: 5 }, talks: { date: today, count: 30 } })
+  await run('miko')
+  expect((await run('talk hello')).text ?? '').toContain('all our talking for today (30/30)')
+  expect(calls.length).toBe(0)
+})
+
+test('the Forest pane has a talk box that chats with the friend', async ($, on) => {
+  chatModel(on)
+  const { run } = await start($, on, { met: ['miko'], hearts: { miko: 5 } })
+  await run('miko')
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...FOREST, surface } as never)
+    expect(await ui.find({ type: 'Text', text: /💬 Talk with 巫女くま/ })).toBeDefined()
+    if (surface === 'desktop') {
+      await ui.input({ key: 'chat-input', text: 'good morning', kind: 'submit' } as never)
+      expect(await ui.find({ type: 'Text', text: /^Konnichiwa~/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^good morning$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /haiku · 29 talks left today/ })).toBeDefined()
+    } else {
+      // The talk from the desktop shows on the terminal too (one store).
+      expect(await ui.find({ type: 'Text', text: /^Konnichiwa~/ })).toBeDefined()
+    }
+    await ui.unmount()
+  }
+})
+
+test('talking earns 話し上手 at 100 talks and お茶会 with 10 different friends', async ($, on) => {
+  chatModel(on)
+  const others = ['poet', 'ninja', 'samurai', 'salaryman', 'sun', 'moon', 'ekiin', 'kashu', 'police']
+  const chats = Object.fromEntries(others.map(id => [id, [{ who: 'me', text: 'hi' }, { who: 'friend', text: 'hello~' }]]))
+  const { run } = await start($, on, { met: ['miko', ...others], hearts: { miko: 5 }, talkTotal: 99, chats })
+  await run('miko')
+  await run('talk hello')
+  const badges = (await run('badges')).text ?? ''
+  expect(badges).toMatch(/🗣 話し上手 · Good Talker  ✓/)
+  expect(badges).toMatch(/🍵 お茶会 · Tea Party  ✓/)
 })

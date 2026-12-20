@@ -66,6 +66,15 @@ export type ForestData = {
   }>
   // The pane's width, to fit the cards in rows.
   columns: number
+  // The chat with the friend with you: the last lines, a note (which model answered, talks
+  // left, or why there is no reply) and the box to type in.
+  chat: {
+    title: string
+    lines: ReadonlyArray<{ id: string; who: string; text: string; color: string | null }>
+    waiting: string | null
+    note: string | null
+    placeholder: string
+  }
   // The filter chips and the page of cards shown (`friends` is that page alone).
   shelf: { filters: ReadonlyArray<{ id: string; label: string; isOn: boolean }>; page: number; pages: number }
   // The badge shelf: every badge, earned ones in colour and locked ones dimmed, in rows; and
@@ -76,6 +85,7 @@ export type ForestData = {
 export type ForestActions = {
   onAnimal: (id: string) => void
   onCall: (index: number, rare: number) => void
+  onTalk: (text: string) => void
   onFilter: (id: string) => void
   onPage: (by: number) => void
 }
@@ -109,6 +119,19 @@ export const forestPane = (els: Elements, d: ForestData, act: ForestActions) => 
         <Text dimColor>Lv.{d.friend.level} ({d.friend.progress})</Text>
       </Box>
       <Text color={d.meter.color}>{d.meter.icon}{d.meter.bar} {d.meter.percent}%{d.meter.note}  <Text dimColor>{d.meterHint}</Text></Text>
+    </Box>
+
+    <Box flexDirection="column">
+      <Text bold>{d.chat.title}</Text>
+      {d.chat.lines.map(l => (
+        <Text key={`talk-${l.id}`} wrap="wrap">
+          <Text bold color={l.color ?? undefined} dimColor={l.color === null}>{l.who}: </Text>
+          <Text color={l.color ?? undefined} dimColor={l.color === null}>{l.text}</Text>
+        </Text>
+      ))}
+      {d.chat.waiting !== null && <Text dimColor>{d.chat.waiting}</Text>}
+      <els.Input key="chat-input" placeholder={d.chat.placeholder} submitLabel="send" onSubmit={text => act.onTalk(text)} />
+      {d.chat.note !== null && <Text dimColor>{d.chat.note}</Text>}
     </Box>
 
     <Box flexDirection="column">

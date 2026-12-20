@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Friend, Helper, Mood, Shelf, ShelfFilter } from '../types'
+import type { Chatting, Friend, Helper, Mood, Shelf, ShelfFilter } from '../types'
+import { askFriend, asChats, chatPrompt, cleanMessage, MESSAGES_KEPT, modelLabel, systemPrompt, TALKS_PER_DAY } from './chat'
 import { badgeOf, friendArt, type Look } from './art'
 import { besideCard, FOREST_PANE, forestPane, friendPicture, CARDS_PER_PAGE, type Meter, type Picture } from './desktop'
 
@@ -214,7 +215,7 @@ const loadLook = async ($: EngineInterface): Promise<void> => {
 // swapped when the animal changes.
 const COMMAND_NAMES = [COMMON_CMD, ...ANIMALS.map(a => a.cmd)] as const
 const commandHelp = (name: string): string =>
-  T(`${ANIMAL.icon} Forest friends: /${name} (your friends & levels) · bears · next · <name> · animal · nickname · kanji · update · omikuji · word · holiday · badges · sessions · stats · collection · pin · random`)
+  T(`${ANIMAL.icon} Forest friends: /${name} (your friends & levels) · bears · next · <name> · animal · nickname · kanji · update · omikuji · word · holiday · badges · sessions · stats · collection · pin · random · talk <message>`)
 let animalCommand: { name: string; dispose: () => Promise<void> } | null = null
 const registerCommands = async ($: EngineInterface): Promise<void> => {
   if (animalCommand?.name === ANIMAL.cmd) return
@@ -263,6 +264,7 @@ const waiting = atom({ plugin: 'mofumofu-no-mori', key: 'waiting' } as const, nu
 const meter = atom({ plugin: 'mofumofu-no-mori', key: 'meter' } as const, null as number | null)
 const look = atom({ plugin: 'mofumofu-no-mori', key: 'look' } as const, 0)
 const shelf = atom({ plugin: 'mofumofu-no-mori', key: 'shelf' } as const, { filter: 'all', page: 0 } as Shelf)
+const chatting = atom({ plugin: 'mofumofu-no-mori', key: 'chatting' } as const, { isBusy: false, note: null } as Chatting)
 
 // ---- Small helpers ----------------------------------------------------------
 
@@ -1214,6 +1216,9 @@ const BADGES: readonly Badge[] = [
   { id: 'sr_10', icon: '💮', jp: '満開', en: 'Full Bloom', how: 'Find the SR form of 10 different bears' },
   { id: 'royal', icon: '🏰', jp: '王家の客', en: 'Royal Guest', how: 'Meet a royal bear in a rare pull' },
   { id: 'thrifty', icon: '🪙', jp: '節約上手', en: 'Thrifty', how: 'Finish a task with けちんぼうくま while the context is under 20%' },
+  { id: 'talk_1', icon: '💬', jp: 'はじめまして', en: 'Nice to Meet You', how: 'Talk with a bear for the first time (/kuma talk)' },
+  { id: 'talk_100', icon: '🗣', jp: '話し上手', en: 'Good Talker', how: 'Talk 100 times in total' },
+  { id: 'tea_party', icon: '🍵', jp: 'お茶会', en: 'Tea Party', how: 'Talk with 10 different bears' },
 ]
 
 // The Forest pane's badge shelf: every badge in its own order, ten to a row; then the first
@@ -1752,6 +1757,61 @@ const usePull = async ($: EngineInterface): Promise<void> => {
   await editStore($, 'pulls', asPulls, p => ({ date: today, count: (p.date === today ? p.count : 0) + 1 }))
 }
 
+// ---- Chat (chat.ts) -------------------------------------------------------------
+// One message to the friend with you, and its reply: Haiku (or the session's model where Haiku
+// is blocked), TALKS_PER_DAY a day, the first talk of a day worth a heart.
+type Talked = { ok: true; text: string; model: string; left: number; isHeart: boolean } | { ok: false; why: string }
+const talkWith = async ($: EngineInterface, message: string): Promise<Talked> => {
+  const text = cleanMessage(message)
+  if (text === '') return { ok: false, why: 'Say something first~' }
+  if ((await read($, chatting)).isBusy) return { ok: false, why: 'Still thinking about your last message…' }
+  const today = todayKey(new Date())
+  const talks = asPulls(await $.store.get('talks'))
+  const used = talks.date === today ? talks.count : 0
+  if (used >= TALKS_PER_DAY) return { ok: false, why: `That is all our talking for today (${TALKS_PER_DAY}/${TALKS_PER_DAY}). Let us chat again tomorrow~` }
+  const index = await read($, companion)
+  const bear = pick(BEARS, index)
+  const r = await read($, rarity)
+  const f = await read($, friend)
+  const d = new Date()
+  await update($, chatting, () => ({ isBusy: true, note: null }))
+  try {
+    const history = asChats(await $.store.get('chats'))[bear.id] ?? []
+    const system = systemPrompt({
+      kana: kanaOf(bear, r), name: bear.name, animal: ANIMAL.word, form: r === 2 ? 'gold SSR' : r === 1 ? 'sakura SR' : '',
+      level: f.level, hearts: asCounts(await $.store.get('hearts'))[bear.id] ?? 0,
+      lines: { idle: bear.lines.idle.map(T), working: bear.lines.working.map(T), happy: bear.lines.happy.map(T), oops: bear.lines.oops.map(T) },
+      greeting: greetingAt(d).jp, season: seasonAt(d).name,
+    })
+    const reply = await askFriend($, system, chatPrompt(history, text))
+    if (!reply.ok) return { ok: false, why: `Hmm… ${reply.why} ${faceOf(bear, r)}` }
+    await editStore($, 'talks', asPulls, t => ({ date: today, count: (t.date === today ? t.count : 0) + 1 }))
+    await editStore($, 'chats', asChats, c => ({
+      ...c,
+      [bear.id]: [...(c[bear.id] ?? []), { who: 'me' as const, text }, { who: 'friend' as const, text: reply.text, model: reply.model }].slice(-MESSAGES_KEPT),
+    }))
+    // Badges: the first talk, 100 talks, and talks with 10 different friends.
+    const total = (await editStore($, 'talkTotal', asCount, n => n + 1)) ?? 0
+    await award($, 'talk_1')
+    if (total >= 100) await award($, 'talk_100')
+    if (Object.keys(asChats(await $.store.get('chats'))).length >= 10) await award($, 'tea_party')
+    // The first talk of the day: a heart.
+    let isHeart = false
+    if ((await $.store.get('talkHeart')) !== today) {
+      await $.store.set('talkHeart', today)
+      await addHeart($, bear.id)
+      const now = await loadFriend($, bear)
+      await update($, friend, () => now)
+      isHeart = true
+    }
+    return { ok: true, text: reply.text, model: reply.model, left: TALKS_PER_DAY - used - 1, isHeart }
+  } finally {
+    await update($, chatting, c => ({ ...c, isBusy: false }))
+  }
+}
+const talkNote = (t: Talked): string =>
+  t.ok ? `${modelLabel(t.model)} · ${t.left} talks left today${t.isHeart ? ' · ♥ +1 for the first talk today' : ''}` : t.why
+
 // ---- The mod ----------------------------------------------------------------
 
 export const register: Register = on => {
@@ -1843,6 +1903,17 @@ export const register: Register = on => {
           : RARE.flatMap((form, n) => (n > 0 && found.includes(`${b.id}:${form.tag}`) ? [{ rare: n, tag: form.tag, label: n === 1 ? '🌸 SR' : '👑 SSR' }] : [])),
       })),
       columns: e.props.bodyColumns,
+      chat: await (async () => {
+        const talk = await read($, chatting)
+        const lines = (asChats(await $.store.get('chats'))[bear.id] ?? []).slice(-6)
+        return {
+          title: `💬 Talk with ${kanaOf(bear, r)}`,
+          lines: lines.map((l, n) => ({ id: `${n}`, who: l.who === 'me' ? 'you' : faceOf(bear, r), text: l.text, color: l.who === 'me' ? null : bear.color })),
+          waiting: talk.isBusy ? `${faceOf(bear, r)} is thinking…` : null,
+          note: talk.note,
+          placeholder: `Say something to ${kanaOf(bear, r)}…`,
+        }
+      })(),
       shelf: {
         filters: FILTERS.map(f => ({ id: f.id, label: `${f.label} ${inFilter(f.id).length}`, isOn: f.id === view.filter })),
         page,
@@ -1853,6 +1924,7 @@ export const register: Register = on => {
     }, {
       onAnimal: id => void switchAnimal($, animalOf(id)),
       onCall: (i, rare) => void switchTo($, i, rare),
+      onTalk: text => void talkWith($, text).then(t => update($, chatting, () => ({ isBusy: false, note: talkNote(t) }))),
       onFilter: id => void update($, shelf, () => ({ filter: FILTERS.find(f => f.id === id)?.id ?? 'all', page: 0 })),
       onPage: by => void update($, shelf, s => ({ ...s, page: Math.min(Math.max(0, page + by), pages - 1) })),
     })
@@ -2417,6 +2489,24 @@ export const register: Register = on => {
         }
       }
       return say([today !== null ? `🎌 Today: ${today.icon} ${today.name} · ${today.en}` : '🎌 Upcoming holidays', ...rows].join('\n'))
+    }
+
+    // /mofu talk <message>: chat with the friend with you. Alone: the last few lines of your talk.
+    if (verb === 'talk' || verb === 'chat' || verb === 'hanasu') {
+      const bear = pick(BEARS, await read($, companion))
+      const r = await read($, rarity)
+      const who = `${faceOf(bear, r)}  ${kanaOf(bear, r)}`
+      const message = e.args.trim().split(/\s+/).slice(1).join(' ')
+      if (message === '') {
+        const lines = (asChats(await $.store.get('chats'))[bear.id] ?? []).slice(-6)
+        return say([
+          `💬 Talk with ${kanaOf(bear, r)}: /kuma talk <message> (or the 💬 box in /kuma forest)`,
+          ...(lines.length === 0 ? ['   Nothing said yet. Say hello~'] : lines.map(l => (l.who === 'me' ? `   you: ${l.text}` : `   ${bear.face}: ${l.text}`))),
+        ].join('\n'))
+      }
+      const talked = await talkWith($, message)
+      await update($, chatting, () => ({ isBusy: false, note: talkNote(talked) }))
+      return say(talked.ok ? `${who}: ${talked.text}\n   (${talkNote(talked)})` : `${who}: ${talked.why}`)
     }
 
     if (verb === 'random') {
